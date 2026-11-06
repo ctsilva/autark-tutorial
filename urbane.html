@@ -8,57 +8,52 @@
 {"imports": {"d3": "./vendor/d3.js", "@urban-toolkit/autk": "./vendor/autk/index.js", "@duckdb/duckdb-wasm": "./vendor/duckdb-wasm.js"}}
 </script>
 <style>
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: system-ui, sans-serif; }
-  #app { width: 100%; height: 100%; }
+  :root { --bg: #fafaf8; --card: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd; --accent: #1d1d1b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 14px 20px 6px; }
+  h1 { margin: 0; font-size: 20px; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 540px; gap: 14px; padding: 10px 20px 20px; }
+  .map { min-width: 0; min-height: 0; background: #b2c5cd; border-radius: 8px; overflow: hidden; position: relative; }
   canvas { width: 100%; height: 100%; display: block; }
 
-  /* top-right controls */
-  #controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; align-items: center; z-index: 11; }
-  #controls button, #controls select {
-    height: 42px; background: #fff; border: 1px solid #ccc; border-radius: 6px;
-    box-shadow: 0 2px 10px rgba(0,0,0,.1); cursor: pointer; font-size: 14px; font-family: inherit;
-  }
-  #controls button { min-width: 42px; padding: 0 12px; display: flex; align-items: center; gap: 6px; }
+  aside { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+  aside > * { flex-shrink: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .card h2 { margin: 0; font-size: 14px; }
+  .hint { margin: 2px 0 6px; color: var(--muted); font-size: 12px; }
+
+  /* level / thematic controls */
+  #controls { display: flex; gap: 8px; align-items: center; }
+  #controls button, #controls select { height: 34px; background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font: inherit; }
+  #controls button { padding: 0 14px; background: var(--accent); color: #fff; border-color: var(--accent); }
   #controls button:disabled { opacity: .5; cursor: not-allowed; }
-  #controls select { width: 150px; padding: 0 10px; }
+  #controls select { flex: 1; padding: 0 10px; }
 
-  /* title + level badge (top-left) */
-  #title { position: absolute; top: 10px; left: 64px; z-index: 11; background: #fff; border: 1px solid #ccc;
-    border-radius: 8px; padding: 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.1); }
-  #title b { font-size: 16px; }
-  #title span { display: block; font-size: 12px; color: #666; margin-top: 2px; }
-
-  /* weights panel */
-  #weightsPanel { position: fixed; bottom: 20px; left: 20px; width: 402px; height: 270px; display: flex;
-    flex-direction: column; gap: 8px; padding: 12px 16px 14px; background: #fff; border: 1px solid #ccc;
-    border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.13); z-index: 12; box-sizing: border-box; }
-  #weightsPanelTitle { font-size: 12px; font-weight: 600; color: #555; text-align: center; letter-spacing: .04em; text-transform: uppercase; }
-  #weightsSliders { display: flex; gap: 10px; align-items: flex-start; }
-  .weight-col { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 44px; }
-  .weight-value { font-size: 11px; color: #666; font-family: monospace; }
-  .weight-slider { writing-mode: vertical-lr; direction: rtl; width: 28px; height: 100px; cursor: pointer; accent-color: #555; }
-  .weight-label { font-size: 10px; color: #555; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
-  #weightsCompute { margin-top: 4px; width: 100%; padding: 6px 0; font-size: 12px; font-weight: 600; color: #fff;
-    background: #555; border: none; border-radius: 5px; cursor: pointer; letter-spacing: .03em; }
-  #weightsCompute:hover { background: #333; }
+  /* weights */
+  #weightsSliders { display: flex; gap: 4px; justify-content: space-between; align-items: flex-start; }
+  .weight-col { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; }
+  .weight-value { font-size: 11px; color: var(--muted); font-family: monospace; }
+  .weight-slider { writing-mode: vertical-lr; direction: rtl; width: 28px; height: 90px; cursor: pointer; accent-color: #555; }
+  .weight-label { font-size: 11px; color: #555; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+  #weightsCompute { margin-top: 8px; width: 100%; padding: 7px 0; font: inherit; font-weight: 600; color: #fff;
+    background: var(--accent); border: none; border-radius: 6px; cursor: pointer; }
+  #weightsCompute:hover { background: #444; }
   #weightsCompute:disabled { opacity: .5; cursor: wait; }
 
-  /* floating plot panel */
-  #plot { position: fixed; z-index: 10; background: #fff; opacity: .9; border: 1px solid #bfbfbf; border-radius: 10px 10px 0 0;
-    right: 20px; top: 64px; }
-  .hidden-plot, .hidden-plot * { visibility: hidden !important; }
-  #plotBar { width: 100%; height: 30px; cursor: move; background: #bfbfbf; border-radius: 10px 10px 0 0; box-shadow: 0 1px 3px #666; }
-  #plotBodyParallel, #plotBodyTable { margin: 5px; width: 800px; height: 420px; }
-  #plot svg { width: calc(100% - 10px); height: calc(100% - 10px); border: none !important; }
-  .tick line { stroke-width: 1px; stroke: #dfdfdf; }
+  /* autk-plot draws SVG with fixed pixel sizes; keep them inside the card */
+  #plotBodyParallel svg, #plotBodyTable svg { max-width: 100%; height: auto; border: none; }
+  #plotBodyTable { max-height: 300px; overflow: auto; }
+  .tick line { stroke: #e6e5e0; }
   .title { font-size: 12px; fill: #333; }
+  .axis-label { fill: var(--muted); font-size: 11px; }
 
   /* pipeline log (what ran, how long) */
-  #log { position: fixed; bottom: 20px; left: 440px; z-index: 12; background: rgba(255,255,255,.95); border: 1px solid #ccc;
-    border-radius: 8px; padding: 10px 14px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.13); max-width: 380px; }
   #log.collapsed ol { display: none; }
-  #log h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #555; cursor: pointer; }
-  #log ol { margin: 8px 0 0; padding-left: 20px; line-height: 1.55; color: #333; }
+  #log h2 { cursor: pointer; }
+  #log ol { margin: 8px 0 0; padding-left: 20px; line-height: 1.55; font-size: 12px; color: #333; }
   #log li code { font-size: 11px; color: #7a3e00; }
   #log li .t { float: right; margin-left: 14px; color: #888; font-family: monospace; }
 
@@ -78,43 +73,60 @@
   #loading-overlay.error #loading-title { color: #c0392b; }
   #loading-text { font-size: 14px; color: #555; margin: 0 0 6px; }
   #loading-note { font-size: 12px; color: #999; margin: 0; }
+
+  @media (max-width: 1000px) {
+    body { height: auto; }
+    main { grid-template-columns: 1fr; }
+    .map { height: 70vh; }
+  }
 </style>
 </head>
 <body>
-<div id="app">
-  <div id="loading-overlay">
-    <div id="loading-box">
-      <div id="loading-spinner"></div>
-      <h2 id="loading-title">Loading Urbane</h2>
-      <p id="loading-text">Starting…</p>
-      <p id="loading-note"></p>
-    </div>
+<div id="loading-overlay">
+  <div id="loading-box">
+    <div id="loading-spinner"></div>
+    <h2 id="loading-title">Loading Urbane</h2>
+    <p id="loading-text">Starting…</p>
+    <p id="loading-note"></p>
   </div>
-
-  <canvas></canvas>
-
-  <div id="title"><b>Urbane, in the browser</b><span id="levelName">Level: neighborhoods · click one or more, then ▾ to drill down</span></div>
-
-  <div id="controls">
-    <button id="levelBtn" title="Drill into buildings">▾ <span id="levelBtnText">Drill down</span></button>
-    <select id="thematicSelect" title="Color the map by…"></select>
-    <button id="plotToggle" title="Show or hide the linked views">◔ Views</button>
-  </div>
-
-  <div id="weightsPanel">
-    <div id="weightsPanelTitle">Dataset weights (sum ≤ 1)</div>
-    <div id="weightsSliders"></div>
-  </div>
-
-  <div id="log"><h4>Pipeline ▸</h4><ol id="logList"></ol></div>
-
-  <div id="plot">
-    <div id="plotBar"></div>
-    <div id="plotBodyParallel"></div>
-    <div id="plotBodyTable"></div>
-  </div>
-  <div id="toast"></div>
 </div>
+
+<header>
+  <h1>Urbane, in the browser</h1>
+  <p id="levelName">Level: neighborhoods · click one or more on the map, then drill down</p>
+</header>
+
+<main>
+  <section class="map"><canvas></canvas></section>
+
+  <aside>
+    <div class="card" id="controls">
+      <button id="levelBtn" title="Drill into buildings">▾ <span id="levelBtnText">Drill down</span></button>
+      <select id="thematicSelect" title="Color the map by…"></select>
+    </div>
+
+    <div class="card" id="weightsPanel">
+      <h2>Dataset weights</h2>
+      <p class="hint">Sum ≤ 1. The score is a weighted sum computed on the GPU.</p>
+      <div id="weightsSliders"></div>
+    </div>
+
+    <div class="card">
+      <h2>Characteristics</h2>
+      <p class="hint">Brush an axis to select; the map and table follow.</p>
+      <div id="plotBodyParallel"></div>
+    </div>
+
+    <div class="card">
+      <h2>Table</h2>
+      <p class="hint">Click a row to select it.</p>
+      <div id="plotBodyTable"></div>
+    </div>
+
+    <div class="card collapsed" id="log"><h2>Pipeline ▸</h2><ol id="logList"></ol></div>
+  </aside>
+</main>
+<div id="toast"></div>
 
 <script type="module">
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -223,6 +235,7 @@ async function computeScore(fc) {
 let map, parallel, table, neighs, activeBuildings, roadsWithSky;
 const current = () => state.level === "neighborhoods" ? neighs : activeBuildings;
 
+const PLOT_W = () => Math.max(300, $("#plotBodyParallel").clientWidth || 500);
 function reloadPlots() {
   $("#plotBodyParallel").innerHTML = ""; $("#plotBodyTable").innerHTML = "";
   const attrs = [...DATASETS.map(d => `sjoin.count.${d}`), SKY_NEIGH, SCORE];
@@ -230,9 +243,9 @@ function reloadPlots() {
   const nb = state.level === "neighborhoods";
   const title = `${state.level.replace("_", " ")} characteristics`;
   parallel = new AutkPlot($("#plotBodyParallel"), {type: "parallel-coordinates", collection: current(),
-    attributes: {axis: attrs}, labels: {axis: labels, title}, width: 790, events: [PlotEvent.BRUSH_Y]});
+    attributes: {axis: attrs}, labels: {axis: labels, title}, width: PLOT_W(), height: 280, events: [PlotEvent.BRUSH_Y]});
   table = new AutkPlot($("#plotBodyTable"), {type: "table", collection: current(),
-    attributes: {axis: [nb ? "ntaname" : "addr:street", ...attrs]}, labels: {axis: ["Id", ...labels], title}, width: 790, events: [PlotEvent.CLICK]});
+    attributes: {axis: [nb ? "ntaname" : "addr:street", ...attrs]}, labels: {axis: ["Id", ...labels], title}, width: PLOT_W(), events: [PlotEvent.CLICK]});
   // plots → map and the other plot
   table.events.on(PlotEvent.CLICK, ({selection}) => { map.setHighlightedIds(state.level, selection); parallel.setSelection(selection); onSelect(selection); });
   parallel.events.on(PlotEvent.BRUSH_Y, ({selection}) => { map.setHighlightedIds(state.level, selection); table.setSelection(selection); onSelect(selection); });
@@ -293,7 +306,7 @@ function initUi() {
     const down = state.level === "neighborhoods";
     $("#levelBtn").firstChild.textContent = down ? "▾ " : "▴ ";
     $("#levelBtnText").textContent = down ? "Drill down" : "Back to neighborhoods";
-    $("#levelName").textContent = down ? "Level: neighborhoods · click one or more, then ▾ to drill down"
+    $("#levelName").textContent = down ? "Level: neighborhoods · click one or more on the map, then drill down"
       : `Level: buildings in ${state.selected.length} neighborhood(s) · score uses POIs within ${state.distance} m`;
   };
   btn.addEventListener("click", async () => {
@@ -327,18 +340,7 @@ function initUi() {
   });
   $("#weightsPanel").append(go);
 
-  // draggable plot panel
-  const plot = $("#plot"), bar = $("#plotBar"); let sx = 0, sy = 0;
-  plot.classList.add("hidden-plot");
-  $("#plotToggle").addEventListener("click", () => plot.classList.toggle("hidden-plot"));
-  bar.addEventListener("pointerdown", e => { sx = e.clientX; sy = e.clientY; bar.setPointerCapture(e.pointerId); });
-  bar.addEventListener("pointermove", e => {
-    if (!bar.hasPointerCapture(e.pointerId)) return;
-    plot.style.right = "auto";
-    plot.style.left = plot.offsetLeft + e.clientX - sx + "px"; plot.style.top = plot.offsetTop + e.clientY - sy + "px";
-    sx = e.clientX; sy = e.clientY;
-  });
-  $("#log h4").addEventListener("click", () => $("#log").classList.toggle("collapsed"));
+  $("#log h2").addEventListener("click", () => $("#log").classList.toggle("collapsed"));
 }
 
 // ---------- main ----------
