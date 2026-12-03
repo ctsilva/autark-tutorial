@@ -17,10 +17,14 @@
     <li><a href="#intro">Introduction</a></li>
     <li><a href="#lifecycle">1. Lifecycle of a map</a></li>
     <li><a href="#layers">2. Layers</a></li>
-    <li><a href="#osm">3. Connecting OSM layers</a></li>
-    <li><a href="#raster">4. Raster layers</a></li>
-    <li><a href="#thematic">5. Thematic data</a></li>
-    <li><a href="#interactions">6. Interactions</a></li>
+    <li><a href="#framing">3. Camera framing and layer order</a></li>
+    <li><a href="#osm">4. Connecting OSM layers</a></li>
+    <li><a href="#raster">5. Raster layers</a></li>
+    <li><a href="#thematic">6. Thematic data</a></li>
+    <li><a href="#interactions">7. Interactions</a></li>
+    <li><a href="#tiles">8. Tile basemaps</a></li>
+    <li><a href="#styles">9. Styles and map UI</a></li>
+    <li><a href="#terrain">10. Streamed terrain</a></li>
     <li><a href="#credits">Credits</a></li>
   </ol>
 </nav>
@@ -35,10 +39,11 @@
     <span>04 · Maps</span>
     <a href="plot.html">05 · Plots</a>
     <a href="compute.html">06 · GPU computing</a>
+    <a href="selections.html">07 · Selections</a>
   </div>
   <h1>Geographical data visualization with Autark Map</h1>
-  <p class="lede">Draw 2D and 3D urban layers with WebGPU straight from GeoJSON, with no tile server and no backend.</p>
-  <p><code>autk-map</code> is the rendering module of <a href="https://autarkjs.org/">Autark</a>. This page goes from an empty canvas to an interactive map and covers the main things the module offers: layers, OpenStreetMap data, rasters, thematic color and picking. The module does not care where a GeoJSON <code>FeatureCollection</code> comes from. When you combine it with <code>autk-db</code>, <code>autk-compute</code> and <code>autk-plot</code>, every call you learn here stays the same; only the origin of the data changes.</p>
+  <p class="lede">Draw 2D and 3D urban layers with WebGPU straight from GeoJSON, with no backend. A tile server is optional.</p>
+  <p><code>autk-map</code> is the rendering module of <a href="https://autarkjs.org/">Autark</a>. This page goes from an empty canvas to an interactive map and covers the main things the module offers: layers, camera framing, OpenStreetMap data, rasters, thematic color, click and hover interaction, tile basemaps, styles and streamed terrain. The module does not care where a GeoJSON <code>FeatureCollection</code> comes from. When you combine it with <code>autk-db</code>, <code>autk-compute</code> and <code>autk-plot</code>, every call you learn here stays the same; only the origin of the data changes.</p>
 
   <h3>WebGPU check</h3>
   <p><code>navigator.gpu</code> is the entry point of the WebGPU API. When it is missing, the browser does not implement WebGPU and <code>autk-map</code> cannot run. <code>navigator.gpu.requestAdapter()</code> asks for an <strong>adapter</strong>, a handle to one physical GPU (or a software fallback). It can resolve to <code>null</code> even when the API exists, typically because hardware acceleration is off. The next step, <code>adapter.requestDevice()</code>, gives the <strong>device</strong> that allocates buffers and submits work; <code>map.init()</code> does that for you.</p>
@@ -55,6 +60,7 @@
 
   <h3>Data</h3>
   <p>The examples use three datasets of Manhattan, all in <code>data/map/</code> or <code>data/plot/</code>: the neighborhood polygons, a CSV of noise complaints with latitude and longitude, and OpenStreetMap roads and buildings. Load the first two once; later cells reuse them.</p>
+  <p>Both files store longitude and latitude (EPSG:4326). The map works in a projected <strong>workspace CRS</strong> in meters, EPSG:3395 by default, the same one <code>autk-db</code> uses. Collections that come out of <code>autk-db</code> are already in that CRS. Collections read straight from a file, like these two, are not, so the cells below pass <code>sourceCrs: "EPSG:4326"</code> when they load them and the map reprojects a copy. Without it the map would read degrees as meters and show nothing useful.</p>
   <figure class="example" data-title="0.2 · Load neighborhoods and noise events">
   <script type="text/plain">
     ctx.neighborhoods = await d3.json("data/map/mnt_neighs.geojson");
@@ -75,12 +81,13 @@
 
 <section id="lifecycle">
   <h2><span class="num">1</span>The lifecycle of a map</h2>
-  <p>Every <code>autk-map</code> program has the same five steps:</p>
+  <p>Every <code>autk-map</code> program has the same steps:</p>
   <ol>
     <li>Put a <code>&lt;canvas&gt;</code> on the page.</li>
-    <li><code>new AutkMap(canvas)</code> creates the map controller: renderer, camera, layer manager, events and a small built-in UI.</li>
+    <li><code>new AutkMap(canvas)</code> creates the map controller: renderer, camera, layer manager, events and a small built-in UI. An optional second argument is an options object, <code>{crs, showUi, selectionColor}</code> (Section 9 covers <code>showUi</code>).</li>
     <li><code>await map.init()</code> acquires the WebGPU device and sizes everything to the canvas.</li>
     <li><code>map.loadCollection(id, {collection})</code> turns a <code>FeatureCollection</code> into a GPU layer. Call it once per layer.</li>
+    <li><code>map.fitBounds()</code> frames the first layer. It is optional, and nothing calls it for you (Section 3).</li>
     <li><code>map.draw()</code> starts rendering. By default the map draws once and then only when something changes.</li>
   </ol>
   <figure class="example" data-title="1.1 · The first map" data-needs="0.2">
@@ -97,31 +104,36 @@
 
     const map = new AutkMap(canvas);
     await map.init();
-    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods});
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.fitBounds();
     map.draw();
     ctx.firstMap = map;
   </script>
   </figure>
-  <p>Use the map with the mouse:</p>
+  <p>Use the map with the mouse and the keyboard. The keys work while the canvas has keyboard focus, so click the map first.</p>
   <div class="table-wrap"><table class="fields">
     <tr><th>Input</th><th>Effect</th></tr>
     <tr><td>Drag</td><td>Pan</td></tr>
     <tr><td>Shift + drag</td><td>Rotate and tilt</td></tr>
     <tr><td>Mouse wheel or pinch</td><td>Zoom around the pointer</td></tr>
-    <tr><td>Double-click</td><td>Pick a feature, once picking is enabled on a layer (Section 6)</td></tr>
-    <tr><td><code>s</code></td><td>Cycle through the built-in base styles</td></tr>
+    <tr><td>Double-click</td><td>Select a feature, once clicking is enabled on a layer (Section 7)</td></tr>
+    <tr><td><code>s</code></td><td>Cycle through the built-in base styles (Section 9)</td></tr>
     <tr><td><code>r</code></td><td>Reset the camera</td></tr>
   </table></div>
-  <p>The button in the top-left corner of the map opens the built-in layer menu. Each layer has three toggles: visibility, thematic coloring and picking. Everything the menu does is also available from code, which is what the rest of the page is about. The map object is a plain value, so any later cell can inspect it, for example the layers it holds:</p>
+  <p>The button in the top-left corner of the map opens the built-in layer menu. Each layer has three buttons: visibility, legend (which also turns thematic coloring on for that layer and off for the others) and interaction, which cycles through no pointer interaction, hover, click, and hover plus click. The bottom-left corner always shows a credit strip with a "Made with Autark" link and the credits of the data providers. Everything the menu does is also available from code, which is what the rest of the page is about. The map object is a plain value, so any later cell can inspect it, for example the layers it holds:</p>
   <figure class="example" data-title="1.2 · Inspect the layers" data-needs="1.1">
   <script type="text/plain">
     if (!ctx.firstMap) throw new Error("Run the previous cell first.");
-    return ctx.firstMap.layerManager.layers.map(layer => ({
-      id: layer.layerInfo.id,
-      type: layer.layerInfo.typeLayer,
-      zIndex: layer.layerInfo.zIndex,
-      opacity: layer.layerRenderInfo.opacity,
-    }));
+    const map = ctx.firstMap;
+    return {
+      workspaceCrs: map.workspaceCrs,
+      drawOrder: map.getLayerOrder(),
+      layers: map.layerManager.layers.map(layer => ({
+        id: layer.layerInfo.id,
+        type: layer.layerInfo.typeLayer,
+        opacity: layer.layerRenderInfo.opacity,
+      })),
+    };
   </script>
   </figure>
 </section>
@@ -129,12 +141,13 @@
 <section id="layers">
   <h2><span class="num">2</span>Layers</h2>
   <p>A layer is a GeoJSON collection plus a <strong>type</strong> that tells the renderer how to draw it:</p>
-<pre><code>map.loadCollection(layerId, {collection, type, property, loadConfig})</code></pre>
+<pre><code>map.loadCollection(layerId, {collection, sourceCrs, type, property, loadConfig})</code></pre>
   <ul>
-    <li><code>layerId</code> is a unique string. Every later update (style, thematic data, picking, removal) addresses the layer by this id.</li>
+    <li><code>layerId</code> is a unique string. Every later update (style, thematic data, interaction, removal) addresses the layer by this id.</li>
     <li><code>collection</code> is the <code>FeatureCollection</code>.</li>
+    <li><code>sourceCrs</code> is the CRS of the coordinates in the collection. Omit it when they are already in the workspace CRS of the map, as with data from <code>autk-db</code>.</li>
     <li><code>type</code> is optional for plain vector data and is inferred from the geometry. Physical types are never inferred; you ask for them.</li>
-    <li><code>property</code> is required for rasters and optional otherwise (Sections 4 and 5).</li>
+    <li><code>property</code> is required for rasters and optional otherwise (Sections 5 and 6).</li>
     <li><code>loadConfig</code> holds geometry options applied while the mesh is built, such as <code>buildingsZeroHeight</code>.</li>
   </ul>
   <div class="table-wrap"><table class="fields">
@@ -143,11 +156,12 @@
     <tr><td><code>roads</code></td><td>lines</td><td>physical; width follows the OSM <code>highway</code> tag</td></tr>
     <tr><td><code>buildings</code></td><td>polygons</td><td>physical; extruded in 3D</td></tr>
     <tr><td><code>points</code>, <code>polylines</code>, <code>polygons</code></td><td>matching geometry</td><td>generic layers for your own data; inferred when <code>type</code> is omitted</td></tr>
-    <tr><td><code>raster</code></td><td>grid</td><td>needs <code>property</code> (Section 4)</td></tr>
+    <tr><td><code>raster</code></td><td>grid</td><td>needs <code>property</code> (Section 5)</td></tr>
   </table></div>
-  <p><strong>Stacking.</strong> Physical layers always stack in the order surface, parks, water, roads, buildings, no matter when you load them. Generic layers go on top of the physical ones, in the order you loaded them.</p>
-  <p><strong>Framing.</strong> The first layer you load defines the origin and the initial camera framing, so load the layer that covers your study area first.</p>
-  <p>The cell below loads the neighborhoods first, so they frame the map, and stacks the noise events on top as a <code>points</code> layer. Open the layer menu in the top-left corner and toggle the two layers.</p>
+  <p><strong>Errors.</strong> <code>loadCollection()</code>, <code>loadTiles()</code>, <code>updateThematic()</code>, <code>updateRaster()</code>, <code>updateColorMap()</code> and <code>updateRenderInfo()</code> throw an <code>Error</code> on invalid input, on a layer id that is already in use, or on a layer id that does not exist. The map keeps its previous state. <code>removeLayer()</code> with an unknown id does nothing.</p>
+  <p><strong>Stacking.</strong> Tile basemaps (Section 8) draw first, then the physical layers surface, parks, water and roads, no matter when you load them, then every other 2D layer in the order you loaded it. Buildings are drawn in 3D over all of them. Section 3 shows how to change the 2D order.</p>
+  <p><strong>Origin.</strong> The first layer you load defines the origin of the scene, so load the layer that covers your study area first.</p>
+  <p>The cell below loads the neighborhoods first and stacks the noise events on top as a <code>points</code> layer. Point radius and line width belong to the render state of a layer and are given in workspace units (meters here), not in screen pixels; <code>updateRenderInfo()</code> changes them without reloading the data. Open the layer menu in the top-left corner and toggle the two layers.</p>
   <figure class="example" data-title="2.1 · Several layers" data-needs="0.2">
   <script type="text/plain">
     if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
@@ -162,19 +176,110 @@
 
     const map = new AutkMap(canvas);
     await map.init();
-    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods});
-    map.loadCollection("noise", {collection: ctx.noise, type: "points"});
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.loadCollection("noise", {collection: ctx.noise, sourceCrs: "EPSG:4326", type: "points"});
+    map.updateRenderInfo("noise", {pointSize: 100});   // radius in meters; the default is 64
+    map.fitBounds();
     map.draw();
   </script>
   </figure>
 </section>
 
+<section id="framing">
+  <h2><span class="num">3</span>Camera framing and layer order</h2>
+  <h3>3.1 Framing</h3>
+  <p>A flat map starts with the camera at a fixed height over the middle of the first layer, which can be too close or too far for your data. Two calls place the camera for you:</p>
+  <ul>
+    <li><code>map.fitBounds()</code> moves the camera, looking straight down, so the first loaded collection fits the canvas. <code>map.fitBounds([minX, minY, maxX, maxY])</code> fits a rectangle instead. The rectangle is in the workspace CRS of the map, so a longitude and latitude box has to be converted first, for example with <code>reprojectBounds()</code> from <code>autk-core</code>. After a <code>fitBounds()</code>, the <code>r</code> key returns to that framing.</li>
+    <li><code>map.setView({center: {latitude, longitude}, zoom})</code> takes a geographic center and a web map zoom level (12 when omitted). It also works on an empty map, where it defines the origin; Section 8 uses it that way.</li>
+  </ul>
+  <p>Try the three buttons, and pan or zoom in between.</p>
+  <figure class="example" data-title="3.1 · fitBounds and setView" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {AutkMap} = autk.map, {reprojectBounds} = autk.core;
+
+    const bar = document.createElement("p");
+    const button = (label, action) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = action;
+      bar.append(b, " ");
+    };
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(bar, box);
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.fitBounds();
+    map.draw();
+
+    // The longitude and latitude box of one neighborhood, converted to the workspace CRS.
+    const park = ctx.neighborhoods.features.find(f => f.properties.ntaname === "Central Park");
+    const points = park.geometry.coordinates.flat(2);
+    const [west, east] = d3.extent(points, p => p[0]);
+    const [south, north] = d3.extent(points, p => p[1]);
+    const parkBounds = reprojectBounds([west, south, east, north], "EPSG:4326", map.workspaceCrs);
+
+    button("Whole layer", () => map.fitBounds());
+    button("Central Park", () => map.fitBounds(parkBounds));
+    button("Midtown, zoom 14", () => map.setView({center: {latitude: 40.7549, longitude: -73.984}, zoom: 14}));
+  </script>
+  </figure>
+
+  <h3>3.2 Layer order</h3>
+  <p><code>map.getLayerOrder()</code> returns the ids of the visible 2D layers in draw order, bottom first. <code>map.setLayerOrder(ids)</code> changes that order without reloading anything. The list can be partial: the layers you list are drawn in the order given, and the others keep their order among themselves. An empty list restores the default order. Buildings are drawn in 3D over the 2D layers, so they are not part of the order, and hidden layers are left out of <code>getLayerOrder()</code>.</p>
+  <p>In the cell below the noise points start on top of the neighborhoods. Move them under the polygons and they disappear behind the fill; lower the opacity of the polygons to see them again.</p>
+  <figure class="example" data-title="3.2 · Reorder layers" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
+    const {AutkMap} = (await import("@urban-toolkit/autk")).map;
+
+    const info = document.createElement("p");
+    info.className = "status";
+    const bar = document.createElement("p");
+    const button = (label, action) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = () => { action(); report(); };
+      bar.append(b, " ");
+    };
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(info, bar, box);
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.loadCollection("noise", {collection: ctx.noise, sourceCrs: "EPSG:4326", type: "points"});
+    map.updateRenderInfo("noise", {pointSize: 100});
+    map.fitBounds();
+    map.draw();
+
+    const report = () => { info.textContent = "Draw order, bottom first: " + map.getLayerOrder().join(" → "); };
+    button("Noise under neighborhoods", () => map.setLayerOrder(["noise", "neighborhoods"]));
+    button("Default order", () => map.setLayerOrder([]));
+    button("Neighborhoods at 50% opacity", () => map.updateRenderInfo("neighborhoods", {opacity: 0.5}));
+    report();
+  </script>
+  </figure>
+</section>
+
 <section id="osm">
-  <h2><span class="num">3</span>Connecting OSM layers</h2>
-  <p>Autark also supports OpenStreetMap natively. <code>autk-db</code> fetches the data for an area and builds the base layers of a city map: surface, parks, water, roads and buildings. Under the hood it queries the Overpass API and converts the answer into the feature-centric model, so every building, street or park becomes a feature of a <code>FeatureCollection</code>, exactly like the ones loaded from files. That is what makes the two sources interchangeable: the map does not care whether a collection came from OSM or from a file, and both are loaded with the same <code>loadCollection()</code> call.</p>
+  <h2><span class="num">4</span>Connecting OSM layers</h2>
+  <p>Autark also supports OpenStreetMap natively. <code>autk-db</code> fetches the data for an area and builds the base layers of a city map: surface, parks, water, roads and buildings. Under the hood it queries the Overpass API and converts the answer into the feature-centric model, so every building, street or park becomes a feature of a <code>FeatureCollection</code>, exactly like the ones loaded from files. That is what makes the two sources interchangeable: the map does not care whether a collection came from OSM or from a file, and both are loaded with the same <code>loadCollection()</code> call. Layers from <code>autk-db</code> are already in the workspace CRS, so they need no <code>sourceCrs</code>.</p>
   <p>The loop below is the usual pattern. <code>getLayersMetadata()</code> lists the layers in the database with their names and types, and each one goes to the map under that type.</p>
   <aside class="note">The original notebook read a prepared OSM extract (<code>lower_mnt.osm.pbf</code>) that is not part of this repository. This cell asks the Overpass API for a bounding box around Battery Park City and the Financial District instead. If the public server is busy or unreachable, it uses the answers recorded in <code>data/osm/</code> and works offline (add <code>?overpass=offline</code> to the URL to skip the live server).</aside>
-  <figure class="example" data-title="3.1 · OSM base map">
+  <figure class="example" data-title="4.1 · OSM base map">
   <script type="text/plain">
     const {db: dbm, map: mapm} = await import("@urban-toolkit/autk");
     const db = new dbm.AutkDb();
@@ -205,16 +310,19 @@
     for (const {name, type} of db.getLayersMetadata()) {
       map.loadCollection(name, {collection: await db.getLayer(name), type});
     }
+    map.fitBounds();
+    map.ui.setAttribution([{text: "© OpenStreetMap contributors", url: "https://www.openstreetmap.org/copyright"}]);
     map.draw();
   </script>
   </figure>
+  <p><code>map.ui.setAttribution()</code> adds data credits to the strip in the bottom-left corner. OpenStreetMap data requires one. Hold Shift and drag to tilt the camera and see the buildings in 3D.</p>
 </section>
 
 <section id="raster">
-  <h2><span class="num">4</span>Raster layers</h2>
-  <p>Raster layers represent gridded data such as temperature or density. <code>autk-map</code> renders a raster layer from a <code>FeatureCollection</code> whose cell values are stored in feature properties, together with a <strong>property path</strong> that tells the renderer which band to read. GeoTIFF files can be loaded with <code>autk-db</code>, and so can the heatmaps it builds with <code>buildHeatmap()</code>.</p>
-  <p>The example builds a heatmap of Manhattan noise events (count of events within 700 m of each grid cell) and renders it under the neighborhoods. Raster layers need <code>type: "raster"</code> and <code>property: "band_1"</code>. <code>updateColorMap()</code> with a <code>PERCENTILE</code> domain trims the extremes so most cells map to a readable range of colors.</p>
-  <figure class="example" data-title="4.1 · Noise heatmap" data-needs="0.2">
+  <h2><span class="num">5</span>Raster layers</h2>
+  <p>Raster layers represent gridded data such as temperature or density. <code>autk-map</code> renders a raster layer from a <code>FeatureCollection</code> whose cell values are stored in feature properties, together with a <strong>property path</strong> that tells the renderer which band to read. GeoTIFF files can be loaded with <code>autk-db</code>, and so can the heatmaps it builds with <code>buildHeatmap()</code>. Passing three band paths, such as <code>property: ["band_1", "band_2", "band_3"]</code>, draws the bands as a true-color RGB image instead of going through the color map.</p>
+  <p>The example builds a heatmap of Manhattan noise events (count of events within 700 m of each grid cell) and renders it over the neighborhoods. Raster layers need <code>type: "raster"</code> and <code>property: "band_1"</code>. <code>updateColorMap()</code> with a <code>PERCENTILE</code> domain trims the extremes so most cells map to a readable range of colors.</p>
+  <figure class="example" data-title="5.1 · Noise heatmap" data-needs="0.2">
   <script type="text/plain">
     const autk = await import("@urban-toolkit/autk");
     const {AutkDb} = autk.db, {AutkMap} = autk.map, {ColorMapDomainStrategy} = autk.core;
@@ -253,13 +361,14 @@
     map.updateColorMap("heatmap", {
       colorMap: {domainSpec: {type: ColorMapDomainStrategy.PERCENTILE, params: [5, 99]}},
     });
+    map.fitBounds();
     map.draw();
   </script>
   </figure>
 </section>
 
 <section id="thematic">
-  <h2><span class="num">5</span>Thematic data</h2>
+  <h2><span class="num">6</span>Thematic data</h2>
   <p>Thematic rendering maps a feature attribute to color. The attribute does not have to live on the feature itself: <code>autk-map</code> treats any value reachable through a property path as thematic input. It can be an intrinsic attribute of the geometry, or urban data that has been projected onto the feature, for instance by a spatial join in <code>autk-db</code> or a computation in <code>autk-compute</code>.</p>
   <p>The workflow has four steps:</p>
   <ol>
@@ -268,12 +377,13 @@
     <li>Point to the source property with <code>updateThematic()</code>.</li>
     <li>Turn thematic display on with <code>isColorMap</code> in <code>updateRenderInfo()</code>.</li>
   </ol>
+  <p>The legend in the bottom-right corner follows the layer that is color-mapped.</p>
 
-  <h3>5.1 Categorical attributes</h3>
-  <p>Categorical palettes assign one color per class; use them for labels such as road types. It helps to first fold the raw values into a small, ordered set of groups so the palette domain stays stable. Here the roads of the OSM base map are grouped into <code>primary</code>, <code>secondary</code> and <code>other</code> under <code>properties.compute.highwayGroup</code>, and the <code>USER</code> domain fixes the order of the classes.</p>
-  <figure class="example" data-title="5.1 · Road classes" data-needs="3.1">
+  <h3>6.1 Categorical attributes</h3>
+  <p>Categorical palettes assign one color per class; use them for labels such as road types. It helps to first fold the raw values into a small, ordered set of groups so the palette domain stays stable. Here the roads of the OSM base map are grouped into <code>primary</code>, <code>secondary</code> and <code>other</code> under <code>properties.compute.highwayGroup</code>, and the <code>USER</code> domain fixes the order of the classes. Set the domain before calling <code>updateThematic()</code>; without one, the classes follow the order in which they first appear in the data.</p>
+  <figure class="example" data-title="6.1 · Road classes" data-needs="4.1">
   <script type="text/plain">
-    if (!ctx.osmDb) throw new Error("Run cell 3.1 first.");
+    if (!ctx.osmDb) throw new Error("Run cell 4.1 first.");
     const autk = await import("@urban-toolkit/autk");
     const {AutkMap} = autk.map, {ColorMapInterpolator, ColorMapDomainStrategy} = autk.core;
 
@@ -305,13 +415,14 @@
     });
     map.updateThematic("roads", {collection: roads, property: "properties.compute.highwayGroup"});
     map.updateRenderInfo("roads", {isColorMap: true});
+    map.fitBounds();
     map.draw();
   </script>
   </figure>
 
-  <h3>5.2 Diverging attributes</h3>
+  <h3>6.2 Diverging attributes</h3>
   <p>Diverging palettes suit signed or centered quantities, or any attribute with a meaningful midpoint that separates two regimes. The <code>PERCENTILE</code> domain trims outliers so most of the distribution maps to a clear range of colors. Neighborhood properties in this file are strings, so the cell converts <code>shape_area</code> to a number first.</p>
-  <figure class="example" data-title="5.2 · Neighborhood area" data-needs="0.2">
+  <figure class="example" data-title="6.2 · Neighborhood area" data-needs="0.2">
   <script type="text/plain">
     if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
     const autk = await import("@urban-toolkit/autk");
@@ -329,7 +440,7 @@
 
     const map = new AutkMap(canvas);
     await map.init();
-    map.loadCollection("neighborhoods", {collection});
+    map.loadCollection("neighborhoods", {collection, sourceCrs: "EPSG:4326"});
     map.updateColorMap("neighborhoods", {
       colorMap: {
         interpolator: ColorMapInterpolator.DIV_RED_BLUE,
@@ -338,15 +449,16 @@
     });
     map.updateThematic("neighborhoods", {collection, property: "properties.shape_area"});
     map.updateRenderInfo("neighborhoods", {isColorMap: true});
+    map.fitBounds();
     map.draw();
   </script>
   </figure>
 
-  <h3>5.3 Spatial joins</h3>
+  <h3>6.3 Spatial joins</h3>
   <p>A spatial join attaches an aggregate from a second table to each feature of a base layer. A common use is counting point events, such as noise complaints, inside a buffer around each polygon or line. The cell below joins the noise events to the OSM buildings of the area, counting events within 1000 m of each building. The result is stored under <code>properties.sjoin.count.noise</code>, a property path <code>autk-map</code> reads directly, so the buildings are colored by the number of nearby complaints.</p>
-  <figure class="example" data-title="5.3 · Noise near buildings" data-needs="3.1">
+  <figure class="example" data-title="6.3 · Noise near buildings" data-needs="4.1">
   <script type="text/plain">
-    if (!ctx.osmDb) throw new Error("Run cell 3.1 first.");
+    if (!ctx.osmDb) throw new Error("Run cell 4.1 first.");
     const {AutkMap} = (await import("@urban-toolkit/autk")).map;
     const db = ctx.osmDb;
 
@@ -378,21 +490,99 @@
     const buildings = await db.getLayer("lower_mnt_buildings");
     map.updateThematic("lower_mnt_buildings", {collection: buildings, property: "properties.sjoin.count.noise"});
     map.updateRenderInfo("lower_mnt_buildings", {isColorMap: true});
+    map.fitBounds();
+    map.draw();
+  </script>
+  </figure>
+
+  <h3>6.4 Custom colors and palettes</h3>
+  <p>The named interpolators are not the only choice. <code>updateColorMap()</code> also takes your own colors: give a <code>type</code> and a list of <code>colors</code> instead of an <code>interpolator</code> (the two cannot be combined).</p>
+  <div class="table-wrap"><table class="fields">
+    <tr><th><code>type</code></th><th><code>colors</code></th></tr>
+    <tr><td><code>categorical</code></td><td>one color per class, in the order of the domain; a <code>USER</code> domain keeps the pairing stable. Classes can be strings or numbers. When there are more classes than colors, the extra classes reuse the last color.</td></tr>
+    <tr><td><code>sequential</code></td><td>two or more evenly spaced stops of a ramp</td></tr>
+    <tr><td><code>diverging</code></td><td>three stops: low value, reference value, high value</td></tr>
+  </table></div>
+  <p>The neighborhood file has an <code>ntatype</code> code: 0 for residential areas, 6 for other special areas and 9 for parks. The cell gives each class a chosen color, and the second button switches the same layer to a custom sequential ramp over the area. Changing the palette alone does not need the data again; changing the property does, through <code>updateThematic()</code>.</p>
+  <figure class="example" data-title="6.4 · Custom categorical colors and a custom ramp" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {AutkMap} = autk.map, {ColorMapDomainStrategy} = autk.core;
+
+    const collection = ctx.neighborhoods;
+    const kinds = {0: "residential", 6: "special area", 9: "park"};
+    for (const f of collection.features) {
+      f.properties.kind = kinds[f.properties.ntatype];
+      f.properties.shape_area = +f.properties.shape_area;
+    }
+
+    const bar = document.createElement("p");
+    const button = (label, action) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = action;
+      bar.append(b, " ");
+    };
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(bar, box);
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    map.loadCollection("neighborhoods", {collection, sourceCrs: "EPSG:4326"});
+
+    const byKind = () => {
+      map.updateColorMap("neighborhoods", {colorMap: {
+        type: "categorical",
+        colors: ["#d9d9d9", "#9e9ac8", "#41ab5d"],
+        domainSpec: {type: ColorMapDomainStrategy.USER, params: ["residential", "special area", "park"]},
+      }});
+      map.updateThematic("neighborhoods", {collection, property: "properties.kind"});
+    };
+    const byArea = () => {
+      map.updateColorMap("neighborhoods", {colorMap: {
+        type: "sequential",
+        colors: ["#fff7bc", "#fec44f", "#d95f0e", "#662506"],
+        domainSpec: {type: ColorMapDomainStrategy.MIN_MAX},
+      }});
+      map.updateThematic("neighborhoods", {collection, property: "properties.shape_area"});
+    };
+    button("Kind of area (categorical)", byKind);
+    button("Area (custom ramp)", byArea);
+
+    byKind();
+    map.updateRenderInfo("neighborhoods", {isColorMap: true});
+    map.fitBounds();
     map.draw();
   </script>
   </figure>
 </section>
 
 <section id="interactions">
-  <h2><span class="num">6</span>Interactions</h2>
-  <p><code>autk-map</code> exposes three complementary interaction mechanisms. They share the same render-info flags and the same event bus, so they can be combined in any order:</p>
+  <h2><span class="num">7</span>Interactions</h2>
+  <p><code>autk-map</code> has two pointer interactions, click and hover, and a few calls that set the same state from code. They share the render-info flags and the event bus <code>map.events</code>, so they can be combined in any order:</p>
   <ul>
-    <li><strong>Picking</strong>: pointer-driven selection that emits events through <code>map.events.on()</code>.</li>
-    <li><strong>Programmatic highlight and skip</strong>: direct control over which components stand out (<code>setHighlightedIds()</code>) or are hidden (<code>setSkippedIds()</code>).</li>
+    <li><strong>Click</strong>: <code>isClick: true</code> makes a layer the click layer. A double-click selects a feature and emits <code>MapEvent.CLICK</code>.</li>
+    <li><strong>Hover</strong>: <code>isHover: true</code> makes a layer the hover layer. Moving the pointer highlights the feature under it and emits <code>MapEvent.HOVER</code>.</li>
+    <li><strong>From code</strong>: <code>setSelection()</code>, <code>setHover()</code> and <code>setSkipped()</code> set which features are selected, hovered or hidden.</li>
     <li><strong>Layer visibility</strong>: show, hide or fully remove a layer (<code>isSkip</code> in <code>updateRenderInfo()</code>, <code>removeLayer()</code>).</li>
   </ul>
-  <p>Enable picking on a layer with <code>isPick: true</code>, then double-click a neighborhood. <code>MapEvent.PICKING</code> delivers <code>{layerId, selection}</code>, where <code>selection</code> holds indices into the original collection. The cell highlights the picked features and lists their names; use the buttons to hide or restore the picked ones. The same selection arrays are what <code>autk-plot</code> emits and consumes, which is how maps and charts are linked.</p>
-  <figure class="example" data-title="6.1 · Picking, highlight and skip" data-needs="0.2">
+  <p>One layer at a time is the click layer and one is the hover layer; they can be the same layer or two different ones. Features are identified by their index in the collection the layer was loaded from.</p>
+
+  <h3>7.1 Click, selection and hidden features</h3>
+  <p>Enable clicking with <code>map.updateRenderInfo(layerId, {isClick: true})</code>, then double-click a neighborhood. Each double-click toggles one feature in the selection of the layer, so repeated double-clicks build up a set; a double-click on empty space clears it. The map highlights the selection itself and <code>MapEvent.CLICK</code> delivers <code>{layerId, selection}</code>, where <code>selection</code> is the whole current set of indices.</p>
+  <p>The three calls that work from code all <strong>replace</strong> the set they manage, and an empty array clears it:</p>
+  <ul>
+    <li><code>map.setSelection(layerId, ids)</code> sets the highlighted features. It works on a layer that is not the click layer too, and it does not emit an event.</li>
+    <li><code>map.setSkipped(layerId, ids)</code> sets the hidden features. Pass every index to hide, not only the ones that changed. Hidden features cannot be clicked or hovered.</li>
+    <li><code>map.setHover(layerId, ids)</code> is covered in the next cell.</li>
+  </ul>
+  <p>The same selection arrays are what <code>autk-plot</code> emits and consumes, which is how maps and charts are linked. Named selections, the selection editor and drawing regions on the map are the subject of the <a href="selections.html">selections chapter</a> (<code>selections.html</code>).</p>
+  <figure class="example" data-title="7.1 · Click, select and hide" data-needs="0.2">
   <script type="text/plain">
     if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
     const {AutkMap, MapEvent} = (await import("@urban-toolkit/autk")).map;
@@ -400,37 +590,348 @@
 
     const info = document.createElement("p");
     info.className = "status";
-    info.textContent = "Double-click a neighborhood.";
-    const hide = document.createElement("button");
-    hide.textContent = "Hide picked";
-    const showBtn = document.createElement("button");
-    showBtn.textContent = "Show all";
+    const bar = document.createElement("p");
+    const button = (label, action) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = action;
+      bar.append(b, " ");
+    };
     const box = document.createElement("div");
     box.style.cssText = "position: relative; width: 100%; height: 480px;";
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "width: 100%; height: 100%; display: block;";
     box.append(canvas);
-    out.append(info, hide, showBtn, box);
+    out.append(bar, box, info);   // status under the map, so the map stays put
 
     const map = new AutkMap(canvas);
     await map.init();
-    map.loadCollection("neighborhoods", {collection});
-    map.updateRenderInfo("neighborhoods", {isPick: true});
+    map.loadCollection("neighborhoods", {collection, sourceCrs: "EPSG:4326"});
+    map.updateRenderInfo("neighborhoods", {isClick: true});
+    map.fitBounds();
 
-    let picked = [];
-    map.events.on(MapEvent.PICKING, ({layerId, selection}) => {
-      picked = selection;
-      map.setHighlightedIds(layerId, selection);
+    let selected = [];
+    const report = selection => {
+      selected = selection;
       info.textContent = selection.length
-        ? "Picked: " + selection.map(i => collection.features[i].properties.ntaname).join(", ")
-        : "Nothing picked.";
+        ? "Selected: " + selection.map(i => collection.features[i].properties.ntaname).join(", ")
+        : "Double-click a neighborhood.";
+    };
+    map.events.on(MapEvent.CLICK, ({selection}) => report([...selection]));
+
+    const parks = collection.features.flatMap((f, i) => (f.properties.ntatype === "9" ? [i] : []));
+    button("Select the parks", () => { map.setSelection("neighborhoods", parks); report(parks); });
+    button("Hide selected", () => {
+      map.setSkipped("neighborhoods", selected);
+      map.setSelection("neighborhoods", []);
+      report([]);
     });
-    hide.onclick = () => { map.setSkippedIds("neighborhoods", picked); };
-    showBtn.onclick = () => { map.clearSkippedIds("neighborhoods"); map.clearHighlightedIds("neighborhoods"); };
+    button("Show all", () => { map.setSkipped("neighborhoods", []); });
+    report([]);
     map.draw();
   </script>
   </figure>
-  <p>Base styles are also available from code: <code>map.style.setPredefinedStyle("light")</code> accepts <code>default</code>, <code>light</code>, <code>google</code>, <code>apple</code>, <code>osm</code> and <code>poster</code>, the same presets the <code>s</code> key cycles through.</p>
+
+  <h3>7.2 Hover and tooltips</h3>
+  <p>Hover is independent of the click selection: it has its own flag, its own color and its own event, and it leaves the selection alone. <code>map.updateRenderInfo(layerId, {isHover: true})</code> starts tracking the pointer on a layer. <code>MapEvent.HOVER</code> delivers <code>{layerId, selection, source}</code>: one index while the pointer is over a feature and an empty array when it leaves. <code>source</code> is <code>"pointer"</code> for pointer movement and <code>"api"</code> for <code>setHover()</code>.</p>
+  <p><code>map.setTooltip(layerId, provider)</code> adds a tooltip next to the pointer; it appears only while that layer is the hover layer. The provider is a function that receives the feature index and returns a string, an <code>HTMLElement</code>, or <code>null</code> for no tooltip. Strings are shown as plain text and keep their line breaks. Pass <code>null</code> instead of a function to remove the tooltip and keep the hover.</p>
+  <p><code>map.setHover(layerId, ids)</code> shows a hover from code, for example to mirror the hover of a chart. It highlights every index in the list, emits <code>MapEvent.HOVER</code> and does not show the tooltip. The colors come from the style: <code>map.style.setHoverColor()</code> for hover and <code>map.style.setHighlightColor()</code> for the selection.</p>
+  <p>Move the pointer over the map, then over the two buttons above it. Double-click to check that the selection and the hover do not disturb each other.</p>
+  <figure class="example" data-title="7.2 · Hover and tooltips" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
+    const {AutkMap, MapEvent} = (await import("@urban-toolkit/autk")).map;
+    const collection = ctx.neighborhoods;
+    const name = i => collection.features[i].properties.ntaname;
+
+    const info = document.createElement("p");
+    info.className = "status";
+    info.textContent = "Move the pointer over a neighborhood.";
+    const bar = document.createElement("p");
+    bar.textContent = "Hover from code: ";
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(bar, box, info);   // status under the map, so the map stays put
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    map.loadCollection("neighborhoods", {collection, sourceCrs: "EPSG:4326"});
+    map.updateRenderInfo("neighborhoods", {isHover: true, isClick: true});
+    map.setTooltip("neighborhoods", i => {
+      const p = collection.features[i].properties;
+      return p.ntaname + "\n" + p.cdtaname;
+    });
+    map.style.setHoverColor("#e9c46a");
+    map.fitBounds();
+
+    map.events.on(MapEvent.HOVER, ({selection, source}) => {
+      info.textContent = selection.length
+        ? `Hover (${source}): ` + selection.map(name).join(", ")
+        : "Nothing hovered.";
+    });
+
+    // setHover() from outside the map: every listed feature is highlighted.
+    const groups = {
+      "the parks": collection.features.flatMap((f, i) => (f.properties.ntatype === "9" ? [i] : [])),
+      "the Upper West Side": collection.features.flatMap((f, i) => (f.properties.ntaname.startsWith("Upper West Side") ? [i] : [])),
+    };
+    for (const [label, ids] of Object.entries(groups)) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onpointerenter = () => map.setHover("neighborhoods", ids);
+      b.onpointerleave = () => map.setHover("neighborhoods", []);
+      bar.append(b, " ");
+    }
+    map.draw();
+  </script>
+  </figure>
+</section>
+
+<section id="tiles">
+  <h2><span class="num">8</span>Tile basemaps</h2>
+  <p>Everything so far was drawn from data held in the browser. <code>map.loadTiles(id, {source})</code> adds a raster tile basemap, a street map or satellite imagery, fetched from a tile server as the camera moves and drawn under the other layers. A tile layer is a layer like any other: it appears in the layer menu, <code>updateRenderInfo()</code> changes its opacity and visibility, and <code>removeLayer()</code> removes it.</p>
+  <aside class="note">The cells in this section and in Section 10 need the network: the tiles come from public servers. The presets are conveniences, not licenses. Each provider has its own terms of use; the public OpenStreetMap servers, for example, forbid heavy use.</aside>
+
+  <h3>8.1 Presets</h3>
+  <p><code>TILE_SOURCES</code> holds four ready-made sources: <code>esriWorldImagery</code> (satellite and aerial imagery), <code>openStreetMap</code> (the standard OSM map), and <code>osmLight</code> and <code>osmDark</code>, which are the same OSM tiles recolored in the browser to a muted light or dark palette so that data drawn on top stands out.</p>
+  <p>Tiles need to know where the map is. On an empty map, call <code>setView()</code> first; <code>loadTiles()</code> throws when the map has no origin yet. The cell loads only a tile layer, and the menu above the map swaps the source by removing the layer and loading it again.</p>
+  <figure class="example" data-title="8.1 · A tile basemap from a preset">
+  <script type="text/plain">
+    const {AutkMap, TILE_SOURCES} = (await import("@urban-toolkit/autk")).map;
+
+    const select = document.createElement("select");
+    for (const name of Object.keys(TILE_SOURCES)) select.add(new Option(name));
+    select.value = "osmLight";
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(select, box);
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    map.setView({center: {latitude: 40.7831, longitude: -73.9712}, zoom: 12});
+
+    const load = () => {
+      map.removeLayer("basemap");   // does nothing the first time
+      map.loadTiles("basemap", {source: TILE_SOURCES[select.value]});
+    };
+    select.onchange = load;
+    load();
+    map.draw();
+  </script>
+  </figure>
+
+  <h3>8.2 A custom source, attribution and opacity</h3>
+  <p>Any server that speaks the usual web map tile scheme works. A source is an object with:</p>
+  <ul>
+    <li><code>urlTemplate</code>: an <code>http(s)</code> URL or a root-relative path with <code>{z}</code>, <code>{x}</code> and <code>{y}</code> placeholders (<code>{reverseY}</code> for servers that count rows from the south, and <code>{s}</code> together with <code>subdomains</code>). The server must allow cross-origin requests.</li>
+    <li><code>attribution</code>: required. A string, a <code>{text, url}</code> entry that becomes a link, or a list of either. The map shows it in the credit strip in the bottom-left corner while the layer is visible.</li>
+    <li>optional <code>minZoom</code>, <code>maxZoom</code> (19 by default), <code>tileSize</code> (256 by default) and <code>theme</code> (<code>"light"</code>, <code>"dark"</code> or <code>"original"</code>, the recoloring the OSM presets use).</li>
+  </ul>
+  <p>The cell puts the topographic map of the U.S. Geological Survey under the neighborhoods. The data layer is loaded first, so it defines the origin and no <code>setView()</code> is needed. <code>loadTiles()</code> takes an initial <code>opacity</code>; afterwards <code>updateRenderInfo(id, {opacity})</code> changes it and <code>{isSkip: true}</code> hides the layer, which also cancels its pending requests and removes its credit. <code>map.getTileStats(id)</code> returns a snapshot of the layer: zoom level, tiles selected, ready and missing, requests and cache.</p>
+  <figure class="example" data-title="8.2 · Custom tile source under a data layer" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
+    const {AutkMap} = (await import("@urban-toolkit/autk")).map;
+
+    const usgsTopo = {
+      urlTemplate: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
+      attribution: {text: "USGS The National Map", url: "https://www.usgs.gov/programs/national-geospatial-program/national-map"},
+      maxZoom: 16,
+    };
+
+    const bar = document.createElement("p");
+    const slider = document.createElement("input");
+    Object.assign(slider, {type: "range", min: 0, max: 1, step: 0.05, value: 0.8});
+    const visible = document.createElement("input");
+    Object.assign(visible, {type: "checkbox", checked: true});
+    const stats = document.createElement("button");
+    stats.textContent = "Tile statistics";
+    const info = document.createElement("pre");
+    info.className = "val";
+    info.hidden = true;
+    bar.append("Basemap opacity ", slider, " ", visible, " visible ", stats);
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(bar, box, info);
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.updateRenderInfo("neighborhoods", {opacity: 0.35});
+    map.loadTiles("topo", {source: usgsTopo, opacity: 0.8});
+    map.fitBounds();
+    map.draw();
+
+    slider.oninput = () => map.updateRenderInfo("topo", {opacity: +slider.value});
+    visible.onchange = () => map.updateRenderInfo("topo", {isSkip: !visible.checked});
+    stats.onclick = () => {
+      const {zoom, selectedTiles, readyTiles, missingTiles, requests, cachedTextures, idle} = map.getTileStats("topo");
+      info.hidden = false;
+      info.textContent = JSON.stringify({zoom, selectedTiles, readyTiles, missingTiles, requests, cachedTextures, idle}, null, 2);
+    };
+  </script>
+  </figure>
+  <p>A <code>surface</code> layer, such as the one in the OSM base map of Section 4, is opaque and covers a basemap under it. Hide it, lower its opacity, or move the tile layer up with <code>setLayerOrder()</code>.</p>
+</section>
+
+<section id="styles">
+  <h2><span class="num">9</span>Styles and map UI</h2>
+  <h3>9.1 Built-in styles</h3>
+  <p>A style gives a base color to the background and to each layer type that is not color-mapped. Each map owns its style in <code>map.style</code>. <code>map.style.setPredefinedStyle(id)</code> switches to one of the built-in presets: <code>apple</code> (the default), <code>default</code>, <code>light</code>, <code>google</code>, <code>osm</code> and <code>dark</code>. <code>light</code> is a neutral, nearly white style and <code>dark</code> is its dark counterpart; both are quiet backgrounds for thematic data. The <code>poster</code> preset of Autark 4 is gone. The <code>s</code> key cycles through the same list, <code>map.style.availableStyles</code> returns it and <code>map.style.currentStyle</code> names the active one. An unknown id, <code>poster</code> included, falls back to <code>apple</code>.</p>
+  <p>For your own colors, <code>map.style.setCustomStyle()</code> takes an object with a hex color for each of <code>background</code>, <code>surface</code>, <code>parks</code>, <code>water</code>, <code>roads</code>, <code>buildings</code>, <code>points</code>, <code>polylines</code> and <code>polygons</code>. All nine are required.</p>
+  <figure class="example" data-title="9.1 · Style presets and a custom style" data-needs="4.1">
+  <script type="text/plain">
+    if (!ctx.osmDb) throw new Error("Run cell 4.1 first.");
+    const {AutkMap} = (await import("@urban-toolkit/autk")).map;
+    const db = ctx.osmDb;
+
+    const select = document.createElement("select");
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(select, box);
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    for (const {name, type} of db.getLayersMetadata()) {
+      map.loadCollection(name, {collection: await db.getLayer(name), type});
+    }
+    map.fitBounds();
+
+    const blueprint = {
+      background: "#0b2545", surface: "#13315c", parks: "#1b4a6b", water: "#0b2545", roads: "#8da9c4",
+      buildings: "#eef4ed", points: "#eef4ed", polylines: "#8da9c4", polygons: "#134074",
+    };
+    for (const id of [...map.style.availableStyles, "custom"]) select.add(new Option(id));
+    select.onchange = () => {
+      if (select.value === "custom") map.style.setCustomStyle(blueprint);
+      else map.style.setPredefinedStyle(select.value);
+    };
+    select.value = "dark";
+    select.onchange();
+    map.draw();
+  </script>
+  </figure>
+
+  <h3>9.2 Map UI options</h3>
+  <p>The map has three optional floating controls: the layer <strong>menu</strong> (top left), the color <strong>legend</strong> (bottom right) and the <strong>selection</strong> editor toolbar. The <code>showUi</code> option of the constructor chooses which ones exist:</p>
+  <div class="table-wrap"><table class="fields">
+    <tr><th><code>showUi</code></th><th>Result</th></tr>
+    <tr><td>omitted or <code>true</code></td><td>menu and legend, no selection toolbar</td></tr>
+    <tr><td><code>false</code></td><td>none of the three</td></tr>
+    <tr><td><code>{menu, legend, selection}</code></td><td>only the keys set to <code>true</code>; omitted keys are off</td></tr>
+  </table></div>
+  <p>The second argument of the constructor is an options object, so the old <code>new AutkMap(canvas, false)</code> is now <code>new AutkMap(canvas, {showUi: false})</code>. The credit strip in the bottom-left corner is not optional and stays in every case.</p>
+  <p><code>map.updateUi()</code> changes the controls later. A boolean has the same meaning as in the constructor. An object is a patch: keys you leave out keep their current value. <code>map.uiConfig</code> returns the resolved <code>{menu, legend, selection}</code>. The selection toolbar belongs to the <a href="selections.html">selections chapter</a> (<code>selections.html</code>).</p>
+  <p>The map below starts with the legend only. Use the checkboxes to add the menu or remove the legend.</p>
+  <figure class="example" data-title="9.2 · showUi and updateUi" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run the data cell first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {AutkMap} = autk.map, {ColorMapInterpolator} = autk.core;
+
+    const collection = ctx.neighborhoods;
+    for (const f of collection.features) f.properties.shape_area = +f.properties.shape_area;
+
+    const bar = document.createElement("p");
+    const info = document.createElement("p");
+    info.className = "status";
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(bar, info, box);
+
+    const map = new AutkMap(canvas, {showUi: {legend: true}});
+    await map.init();
+    map.loadCollection("neighborhoods", {collection, sourceCrs: "EPSG:4326"});
+    map.updateColorMap("neighborhoods", {colorMap: {interpolator: ColorMapInterpolator.SEQ_BLUES}});
+    map.updateThematic("neighborhoods", {collection, property: "properties.shape_area"});
+    map.updateRenderInfo("neighborhoods", {isColorMap: true});
+    map.fitBounds();
+    map.draw();
+
+    const report = () => { info.textContent = "map.uiConfig = " + JSON.stringify(map.uiConfig); };
+    for (const key of ["menu", "legend"]) {
+      const check = document.createElement("input");
+      Object.assign(check, {type: "checkbox", checked: map.uiConfig[key]});
+      check.onchange = () => { map.updateUi({[key]: check.checked}); report(); };
+      const label = document.createElement("label");
+      label.append(check, " " + key + " ");
+      bar.append(label);
+    }
+    report();
+  </script>
+  </figure>
+</section>
+
+<section id="terrain">
+  <h2><span class="num">10</span>Streamed terrain</h2>
+  <p><code>map.loadTerrain({source})</code> turns the flat ground into a 3D surface. The heights come from elevation tiles that stream in as the camera moves, the same way image tiles do. The 2D layers of the map, tile basemaps included, are draped over the surface, and buildings stand on it. <code>TERRAIN_TILE_SOURCES.awsTerrarium</code> is the one ready-made source: the public Terrain Tiles dataset on AWS, with zoom levels 0 to 15. A custom source is a tile source (Section 8.2) with one more field, <code>encoding: "terrarium"</code> or <code>"mapbox"</code>.</p>
+  <ul>
+    <li>Terrain needs an origin, like tiles: load a data layer or call <code>setView()</code> first. It also needs a workspace CRS in linear units such as meters, which the default is.</li>
+    <li>Imagery is optional and independent. Without a visible tile layer the surface is shaded with the surface color of the style.</li>
+    <li><code>verticalScale</code> multiplies every height (1 by default). <code>zoomBias: -1</code> asks for coarser elevation and fewer requests.</li>
+    <li><code>map.removeTerrain()</code> returns to the flat map and keeps the layers and the camera. <code>map.hasTerrain</code> tells which mode is active, and calling <code>loadTerrain()</code> again replaces the terrain.</li>
+    <li><code>map.getTerrainTileStats()</code> reports progress: <code>idle</code> is true when nothing is loading, and <code>complete</code> when every height is covered.</li>
+    <li><code>fitBounds()</code> does nothing while terrain is active.</li>
+  </ul>
+  <p>Manhattan is too flat to show much, so this cell leaves the tutorial data and looks at Rio de Janeiro, with satellite imagery draped over the hills around Sugarloaf. It needs the network for both the imagery and the elevation. The camera starts tilted; hold Shift and drag to look around, and use the button to compare with the flat map.</p>
+  <figure class="example" data-title="10.1 · Terrain with draped imagery">
+  <script type="text/plain">
+    const {AutkMap, TILE_SOURCES, TERRAIN_TILE_SOURCES} = (await import("@urban-toolkit/autk")).map;
+
+    const toggle = document.createElement("button");
+    const info = document.createElement("p");
+    info.className = "status";
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    out.append(toggle, info, box);
+
+    const map = new AutkMap(canvas);
+    await map.init();
+    map.setView({center: {latitude: -22.955, longitude: -43.175}, zoom: 13});
+    map.loadTiles("imagery", {source: TILE_SOURCES.esriWorldImagery});
+    map.loadTerrain({source: TERRAIN_TILE_SOURCES.awsTerrarium});
+
+    // Tilt the view: keep the point the camera looks at and swing the eye 1 radian toward the south.
+    const {lookAt, eye, near, far} = map.camera.saveState();
+    const distance = eye[2] - lookAt[2], angle = 1;
+    map.camera.resetCamera([0, Math.cos(angle), Math.sin(angle)], lookAt,
+      [lookAt[0], lookAt[1] - distance * Math.sin(angle), lookAt[2] + distance * Math.cos(angle)], far, near);
+    map.draw();
+
+    const report = () => {
+      toggle.textContent = map.hasTerrain ? "Remove terrain" : "Load terrain";
+      const stats = map.getTerrainTileStats();
+      info.textContent = !stats ? "Flat map."
+        : stats.idle ? (stats.complete ? "Terrain loaded." : "Terrain loaded; some elevation tiles are unavailable.")
+        : "Loading elevation…";
+    };
+    toggle.onclick = () => {
+      if (map.hasTerrain) map.removeTerrain();
+      else map.loadTerrain({source: TERRAIN_TILE_SOURCES.awsTerrarium});
+      report();
+    };
+    const timer = setInterval(() => (canvas.isConnected ? report() : clearInterval(timer)), 500);
+    report();
+  </script>
+  </figure>
 </section>
 
 <section id="credits">

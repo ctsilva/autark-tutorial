@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07 · Named selections · Autark tutorial</title>
+  <link rel="stylesheet" href="tutorial.css">
+  <script type="importmap">
+  {"imports": {"d3": "./vendor/d3.js", "@urban-toolkit/autk": "./vendor/autk/index.js", "@duckdb/duckdb-wasm": "./vendor/duckdb-wasm.js"}}
+  </script>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <div class="toc-title">Contents</div>
+  <ol>
+    <li><a href="#intro">Introduction</a></li>
+    <li><a href="#selection">1. A named selection</a></li>
+    <li><a href="#sql">2. From a selection to SQL</a></li>
+    <li><a href="#drawing">3. Drawing on the map</a></li>
+    <li><a href="#editor">4. The built-in selection editor</a></li>
+    <li><a href="#together">5. Putting it together</a></li>
+    <li><a href="#credits">Credits</a></li>
+  </ol>
+</nav>
+
+<main>
+<section id="intro">
+  <p class="meta">Autark tutorial · notebook 07 · new in Autark 5</p>
+  <div class="series-nav">
+    <a href="index.html">01 · Overview</a>
+    <a href="formats.html">02 · Formats and sources</a>
+    <a href="db.html">03 · Data management</a>
+    <a href="map.html">04 · Maps</a>
+    <a href="plot.html">05 · Plots</a>
+    <a href="compute.html">06 · GPU computing</a>
+    <span>07 · Selections</span>
+  </div>
+  <h1>Named selections, drawn regions and SQL</h1>
+  <p class="lede">Pick or draw places on the map, keep them in a selection that belongs to no view, and turn that selection into a SQL condition on any table.</p>
+  <p>The earlier pages linked views with arrays of feature indices: a map or a plot emits <code>selection</code>, and another view highlights the same indices. That works while every view shows the same collection. It stops working for questions such as "noise complaints inside this rectangle" or "taxi trips from this neighborhood to that one", where the rows that answer the question are in a database table and are not drawn anywhere. Autark 5 adds four pieces for those questions. This page covers them in order:</p>
+  <div class="table-wrap"><table class="fields">
+    <tr><th>Piece</th><th>Module</th><th>What it does</th></tr>
+    <tr><td><code>NamedSelection</code></td><td><code>autk-core</code></td><td>Holds places and flows with a name, a color, a history for undo and change events. It knows nothing about maps, plots or tables.</td></tr>
+    <tr><td><code>selectionSql</code>, <code>TableLayout</code></td><td><code>autk-db</code></td><td>Writes the SQL condition for the rows of a table that a selection picks, given the columns where the rows are.</td></tr>
+    <tr><td><code>RegionDrawer</code></td><td><code>autk-map</code></td><td>Draws polygons, rectangles and arrows over a map and reports them in longitude and latitude.</td></tr>
+    <tr><td>Selection editor, <code>SelectionOverlay</code></td><td><code>autk-map</code></td><td>A ready-made toolbar on the map that draws, moves and deletes regions and flow arrows, and keeps the selections it edits on the map.</td></tr>
+  </table></div>
+  <aside class="note">Sections 1 and 2 run without WebGPU. Section 2 starts DuckDB, which may fetch its spatial extension from the network the first time. Sections 3 to 5 need <strong>WebGPU</strong>. Cells share state through <code>ctx</code>; run them in order or use <strong>Run all above ▶▶</strong>.</aside>
+
+  <h3>Data</h3>
+  <p>The first two sections use a dataset small enough to check every answer by hand: two square neighborhoods, West (id 1) and East (id 2), and eight invented taxi trips. Each trip has a pickup point (<code>px</code>, <code>py</code>), a dropoff point (<code>dx</code>, <code>dy</code>), and the id of the neighborhood at each end (<code>pu_nbhd</code>, <code>do_nbhd</code>, with 0 for outside both).</p>
+  <figure class="example" data-title="0.1 · Eight trips, two neighborhoods">
+  <script type="text/plain">
+    // Two ways to name the same area: a feature of the layer "neighborhoods" (by id), or a ring of [lon, lat].
+    ctx.west = {kind: "feature", layer: "neighborhoods", id: 1};
+    ctx.east = {kind: "feature", layer: "neighborhoods", id: 2};
+    ctx.rings = {
+      west: [[-74.01, 40.71], [-74, 40.71], [-74, 40.72], [-74.01, 40.72], [-74.01, 40.71]],
+      east: [[-73.995, 40.71], [-73.985, 40.71], [-73.985, 40.72], [-73.995, 40.72], [-73.995, 40.71]],
+    };
+    ctx.trips = [
+      {id: 1, px: -74.006, py: 40.714, dx: -73.991, dy: 40.714, pu_nbhd: 1, do_nbhd: 2},
+      {id: 2, px: -74.004, py: 40.716, dx: -73.989, dy: 40.716, pu_nbhd: 1, do_nbhd: 2},
+      {id: 3, px: -73.992, py: 40.713, dx: -74.006, dy: 40.713, pu_nbhd: 2, do_nbhd: 1},
+      {id: 4, px: -73.988, py: 40.717, dx: -73.992, dy: 40.717, pu_nbhd: 2, do_nbhd: 2},
+      {id: 5, px: -74.003, py: 40.718, dx: -74.007, dy: 40.718, pu_nbhd: 1, do_nbhd: 1},
+      {id: 6, px: -74.016, py: 40.713, dx: -73.987, dy: 40.713, pu_nbhd: 0, do_nbhd: 2},
+      {id: 7, px: -73.986, py: 40.719, dx: -73.98, dy: 40.719, pu_nbhd: 2, do_nbhd: 0},
+      {id: 8, px: -73.98, py: 40.716, dx: -74.008, dy: 40.716, pu_nbhd: 0, do_nbhd: 1},
+    ];
+    table(ctx.trips);
+  </script>
+  </figure>
+  <p>Sections 3 to 5 use the Manhattan neighborhoods and noise events of the map page.</p>
+  <figure class="example" data-title="0.2 · Load the Manhattan neighborhoods">
+  <script type="text/plain">
+    ctx.neighborhoods = await d3.json("data/map/mnt_neighs.geojson");
+    return {
+      neighborhoods: ctx.neighborhoods.features.length,
+      first: ctx.neighborhoods.features[0].properties.ntaname,
+      id: ctx.neighborhoods.features[0].properties.nta2020,
+    };
+  </script>
+  </figure>
+</section>
+
+<section id="selection">
+  <h2><span class="num">1</span>A named selection</h2>
+  <p>A <code>NamedSelection</code> is what a user builds by picking and drawing. It holds two kinds of things:</p>
+  <ul>
+    <li>A <strong>place</strong> is either one feature of a layer, <code>{kind: "feature", layer, id}</code>, or a region, <code>{kind: "region", ring}</code>. The <code>id</code> is the application's own identifier for the feature (a string or a number, such as a neighborhood code), not its index in a GeoJSON array. A <code>ring</code> is an array of <code>[longitude, latitude]</code> points whose last point repeats the first.</li>
+    <li>A <strong>flow</strong> pairs two places: things that start in <code>from</code> and end in <code>to</code>. It also carries two points, <code>a</code> and <code>b</code>, where its arrow is drawn.</li>
+  </ul>
+  <p>The selection is separate from any view on purpose. A map gesture, a button and a restored link can all edit the same object, and a map, a plot and a database can all read it. An application can keep several selections at once (a green one and a purple one, say), and two selections may contain the same place.</p>
+
+  <h3>1.1 Places, name, color and change events</h3>
+  <p>The constructor takes a name and a CSS color. <code>addPlace()</code> and <code>removePlace()</code> return whether they changed anything: adding a place that is already there is ignored and returns <code>false</code>. <code>undo()</code> takes back the most recent addition that is still there. Every change, including setting <code>name</code> or <code>color</code>, emits <code>SelectionEvent.CHANGE</code> with the selection as its argument. The cell runs a sequence of calls and records, after each one, what it returned and how many change events have arrived so far. Nothing here needs a map or a database.</p>
+  <figure class="example" data-title="1.1 · Places, name, color and events" data-needs="0.1">
+  <script type="text/plain">
+    if (!ctx.trips) throw new Error("Run cell 0.1 first.");
+    const {NamedSelection, SelectionEvent} = (await import("@urban-toolkit/autk")).core;
+    const {west, east} = ctx;
+
+    const morning = new NamedSelection("Morning study", "#287a4b");
+    let events = 0;
+    morning.events.on(SelectionEvent.CHANGE, selection => { events++; });
+
+    const names = {1: "West", 2: "East"};
+    const rows = [];
+    const step = (call, returned) => rows.push({
+      call, returned, events,
+      name: morning.name, color: morning.color,
+      places: morning.places.map(p => names[p.id]).join(", ") || "(empty)",
+    });
+
+    step("addPlace(west)", morning.addPlace(west));
+    step("addPlace(west) again", morning.addPlace(west));   // already there: false, no event
+    step("addPlace(east)", morning.addPlace(east));
+    step("hasPlace(east)", morning.hasPlace(east));
+    morning.name = "AM rush";  step('name = "AM rush"', "");
+    morning.color = "#8054a5"; step('color = "#8054a5"', "");
+    step("removePlace(west)", morning.removePlace(west));
+    step("undo()", morning.undo());                           // takes back East, the last addition still there
+    step("undo()", morning.undo());                           // nothing left to take back
+    table(rows);
+  </script>
+  </figure>
+  <p>Read the <code>events</code> column: the repeated <code>addPlace</code>, <code>hasPlace</code> and the last <code>undo()</code> emit nothing. Two limits are worth knowing. <code>undo()</code> only takes back additions: it does not restore a removed place or reverse <code>clear()</code>. And <code>places</code> and <code>flows</code> are read-only views; change the selection through its methods so that listeners hear about it.</p>
+
+  <h3>1.2 Regions, flows and cascading removal</h3>
+  <p>A region place is added the same way as a feature place. <code>addFlow({from, to, a, b})</code> adds a flow; a second flow between the same two places is ignored, even if its arrow was drawn elsewhere. A flow keeps its own copies of its two places, so the places do not have to be in the selection, and removing a place leaves the flows that mention it alone. Pass <code>{cascadeFlows: true}</code> to <code>removePlace()</code> to remove those flows in the same change event. <code>moveRegion(ring, [dLon, dLat])</code> shifts a region and the ends of every flow attached to it, also in one event.</p>
+  <p>Regions are compared by their vertices rounded to 1e-6 degrees (about 10 cm). <code>samePlace(a, b)</code> is that comparison, and <code>placeKey(place)</code> and <code>ringKey(ring)</code> give short strings to use as cache keys or table names.</p>
+  <figure class="example" data-title="1.2 · Regions, flows, cascade and keys" data-needs="0.1">
+  <script type="text/plain">
+    if (!ctx.trips) throw new Error("Run cell 0.1 first.");
+    const {NamedSelection, SelectionEvent, samePlace, placeKey, ringKey} = (await import("@urban-toolkit/autk")).core;
+
+    const commute = new NamedSelection("Commute", "#8054a5");
+    let events = 0;
+    commute.events.on(SelectionEvent.CHANGE, () => { events++; });
+
+    const rows = [];
+    const step = (call, returned) => rows.push({
+      call, returned, events,
+      places: commute.places.map(placeKey).join(" ") || "(none)",
+      flows: commute.flows.map(f => placeKey(f.from) + " → " + placeKey(f.to)).join(" ") || "(none)",
+    });
+
+    const box = {kind: "region", ring: ctx.rings.west};     // the West square, as a drawn region
+    const arrow = {from: box, to: ctx.east, a: [-74.005, 40.715], b: [-73.99, 40.715]};
+    step("addPlace(box)", commute.addPlace(box));
+    step("addPlace(east)", commute.addPlace(ctx.east));
+    step("addFlow(box → east)", commute.addFlow(arrow));
+    step("addFlow(box → east) again", commute.addFlow({...arrow, a: [-74.002, 40.712]}));
+    step("moveRegion(ring, [0.001, 0])", commute.moveRegion(box.ring, [0.001, 0]));
+
+    const moved = commute.places[0];                          // the region where it is now
+    step("samePlace(box, moved)", samePlace(box, moved));
+    step("removePlace(east)", commute.removePlace(ctx.east)); // the flow to East stays
+    step("removePlace(moved, {cascadeFlows: true})", commute.removePlace(moved, {cascadeFlows: true}));
+    table(rows);
+
+    show("ringKey of the West square: " + ringKey(ctx.rings.west));
+    try { commute.addPlace({kind: "region", ring: [[-74, 40.7], [-73.99, 40.7]]}); }
+    catch (e) { show("A ring of two points is refused: " + e.message); }
+  </script>
+  </figure>
+
+  <h3>1.3 Reading a selection without a database</h3>
+  <p>For a handful of rows, a consumer can test them in plain JavaScript. <code>pointInRing(point, ring)</code> tests a point against a ring, and <code>pointInGeometry(point, geometry)</code> tests it against a GeoJSON <code>Polygon</code>, <code>MultiPolygon</code> or <code>GeometryCollection</code>. Both count a point on the boundary as inside, the same rule the SQL of the next section uses. The cell answers "which trips start in this selection?" for a selection that holds one feature place and one drawn region.</p>
+  <figure class="example" data-title="1.3 · A consumer in plain JavaScript" data-needs="0.1">
+  <script type="text/plain">
+    if (!ctx.trips) throw new Error("Run cell 0.1 first.");
+    const {NamedSelection, pointInRing} = (await import("@urban-toolkit/autk")).core;
+
+    const picked = new NamedSelection("East, and a strip on the far left", "#287a4b");
+    picked.addPlace(ctx.east);
+    picked.addPlace({kind: "region", ring: [[-74.02, 40.71], [-74.012, 40.71], [-74.012, 40.72], [-74.02, 40.72], [-74.02, 40.71]]});
+
+    // The application decides what a place means for its rows: here, the pickup end of a trip.
+    const startsIn = (trip, place) => place.kind === "feature"
+      ? trip.pu_nbhd === place.id
+      : pointInRing([trip.px, trip.py], place.ring);
+
+    const trips = ctx.trips.filter(trip => picked.places.some(place => startsIn(trip, place)));
+    return {selection: picked.name, tripsThatStartThere: trips.map(t => t.id)};
+  </script>
+  </figure>
+  <p>Trips 3, 4 and 7 start in East, and trip 6 starts in the strip. This does not scale to a table of a million trips, and that is where SQL comes in.</p>
+</section>
+
+<section id="sql">
+  <h2><span class="num">2</span>From a selection to SQL</h2>
+  <p>A selection says <em>where</em>. To pick rows of a table, something has to say where each row is. That is a <strong>table layout</strong>, declared once per table. It gives a name to each place a row has, and for each name the columns that hold it:</p>
+<pre><code>const layout = {
+  pickup:  {location: ["px", "py"], links: {neighborhoods: "pu_nbhd"}},
+  dropoff: {location: ["dx", "dy"], links: {neighborhoods: "do_nbhd"}},
+};</code></pre>
+  <ul>
+    <li><code>location</code> names two scalar columns, longitude then latitude. Region places are tested against them.</li>
+    <li><code>geometry</code> (not used above) names a DuckDB <code>GEOMETRY</code> column instead, in the workspace coordinate system (<code>EPSG:3395</code> by default; set <code>crs</code> if it differs). The region's ring is projected to that system before the test.</li>
+    <li><code>links</code> maps a layer name to the column that holds the id of that layer's feature. Feature places of that layer are tested against it with <code>IN (...)</code>, with no geometry involved.</li>
+  </ul>
+  <p>A noise complaint has one place; a taxi trip has two. The names (<code>pickup</code>, <code>dropoff</code>) are yours.</p>
+
+  <h3>2.1 Writing the condition</h3>
+  <p><code>selectionSql(selection, layout, options)</code> returns a SQL condition as a string, without the word <code>WHERE</code>. The options say which part of the selection to read and where to look for it:</p>
+  <ul>
+    <li><code>at: ["pickup"]</code>: rows whose pickup is in any of the selection's places. With several names, <code>at: ["pickup", "dropoff"]</code>, either end may match.</li>
+    <li><code>flow: ["pickup", "dropoff"]</code>: rows that match one of the selection's flows, starting in its <code>from</code> and ending in its <code>to</code>.</li>
+  </ul>
+  <p>Places combine with <code>OR</code>. The two ends of one flow combine with <code>AND</code>. Several flows, and places when both options are given, combine with <code>OR</code>. A selection that picks nothing gives <code>false</code>. Writing the condition needs no database, so the cell only prints it.</p>
+  <figure class="example" data-title="2.1 · A table layout and five questions" data-needs="0.1">
+  <script type="text/plain">
+    if (!ctx.trips) throw new Error("Run cell 0.1 first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {NamedSelection} = autk.core, {selectionSql} = autk.db;
+
+    // What "pickup" and "dropoff" mean for the trips table. Declared once.
+    ctx.layout = {
+      pickup:  {location: ["px", "py"], links: {neighborhoods: "pu_nbhd"}},
+      dropoff: {location: ["dx", "dy"], links: {neighborhoods: "do_nbhd"}},
+    };
+
+    const inWest = new NamedSelection("West", "#287a4b");
+    inWest.addPlace(ctx.west);
+
+    // A flow is the only thing in these two selections. Adding its two places as well would add OR terms.
+    const a = [-74.005, 40.715], b = [-73.99, 40.715];
+    const westToEast = new NamedSelection("West to East", "#8054a5");
+    westToEast.addFlow({from: ctx.west, to: ctx.east, a, b});
+    const eastToWest = new NamedSelection("East to West", "#ad501f");
+    eastToWest.addFlow({from: ctx.east, to: ctx.west, a: b, b: a});
+
+    ctx.questions = [
+      {question: "Pickups in West",    where: selectionSql(inWest, ctx.layout, {at: ["pickup"]})},
+      {question: "Dropoffs in West",   where: selectionSql(inWest, ctx.layout, {at: ["dropoff"]})},
+      {question: "Either end in West", where: selectionSql(inWest, ctx.layout, {at: ["pickup", "dropoff"]})},
+      {question: "From West to East",  where: selectionSql(westToEast, ctx.layout, {flow: ["pickup", "dropoff"]})},
+      {question: "From East to West",  where: selectionSql(eastToWest, ctx.layout, {flow: ["pickup", "dropoff"]})},
+      {question: "An empty selection", where: selectionSql(new NamedSelection("Empty", "#888"), ctx.layout, {at: ["pickup"]})},
+    ];
+    table(ctx.questions);
+  </script>
+  </figure>
+  <p>Every column name is written as a quoted DuckDB identifier (<code>"pu_nbhd"</code>), so a column called <code>do</code> or <code>order</code> works and a name cannot inject SQL. String ids are written as quoted SQL literals.</p>
+
+  <h3>2.2 Running it in <code>autk-db</code></h3>
+  <p>The condition goes into any query you write and runs with <code>rawQuery()</code>. The cell loads the eight trips into DuckDB with <code>loadCsv({csvObject})</code> (a header row followed by data rows) and asks the questions of cell 2.1. Check the answers against the table of cell 0.1: trips 1, 2 and 5 start in West, and only trip 3 goes from East to West.</p>
+  <figure class="example" data-title="2.2 · Run the questions on eight trips" data-needs="2.1">
+  <script type="text/plain">
+    if (!ctx.questions) throw new Error("Run cell 2.1 first.");
+    const {AutkDb} = (await import("@urban-toolkit/autk")).db;
+
+    if (!ctx.db) {
+      const db = new AutkDb();
+      await db.init();
+      const columns = Object.keys(ctx.trips[0]);
+      await db.loadCsv({
+        csvObject: [columns, ...ctx.trips.map(trip => columns.map(c => trip[c]))],
+        outputTableName: "trips",
+      });
+      ctx.db = db;
+    }
+
+    const answers = [];
+    for (const {question, where} of ctx.questions) {
+      const rows = await ctx.db.rawQuery({
+        query: `SELECT id FROM trips WHERE ${where} ORDER BY id`,
+        output: {type: "RETURN_OBJECT"},
+      });
+      answers.push({question, trips: rows.map(r => Number(r.id)).join(", ") || "(none)"});
+    }
+    table(answers);
+  </script>
+  </figure>
+
+  <h3>2.3 Regions</h3>
+  <p>A region place becomes a geometric test on the <code>location</code> columns: a bounding-box comparison first, which is cheap, then the exact test <code>ST_Covers(polygon, ST_Point(lon, lat))</code>. <code>ST_Covers</code> counts a point on the boundary as inside, which matches <code>pointInRing</code> in <code>autk-core</code>, so the JavaScript and SQL answers agree. The region below is the left part of West, cut by a vertical edge at longitude -74.003, which is exactly where trip 5 starts.</p>
+  <figure class="example" data-title="2.3 · A drawn region in SQL" data-needs="2.2">
+  <script type="text/plain">
+    if (!ctx.db) throw new Error("Run cell 2.2 first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {NamedSelection, pointInRing} = autk.core, {selectionSql} = autk.db;
+
+    const ring = [[-74.01, 40.71], [-74.003, 40.71], [-74.003, 40.72], [-74.01, 40.72], [-74.01, 40.71]];
+    const drawn = new NamedSelection("Left part of West", "#126a82");
+    drawn.addPlace({kind: "region", ring});
+
+    const where = selectionSql(drawn, ctx.layout, {at: ["pickup"]});
+    show(where);
+
+    const rows = await ctx.db.rawQuery({
+      query: `SELECT id FROM trips WHERE ${where} ORDER BY id`,
+      output: {type: "RETURN_OBJECT"},
+    });
+    return {
+      sql: rows.map(r => Number(r.id)),
+      javascript: ctx.trips.filter(t => pointInRing([t.px, t.py], ring)).map(t => t.id),
+    };
+  </script>
+  </figure>
+  <p><code>regionPredicate(ring, ["lon", "lat"])</code>, also exported by <code>autk-db</code>, writes this test for one ring when you need it on its own. Given a single column name instead of a pair, it tests a <code>GEOMETRY</code> column.</p>
+
+  <h3>2.4 What is refused, and cached regions</h3>
+  <p><code>selectionSql</code> throws instead of writing SQL that would be wrong. A region's ring must be closed (its last point equal to its first), have at least four points and not cross itself. A name in <code>at</code> or <code>flow</code> must exist in the layout, and a feature place needs a <code>links</code> column for its layer. <code>NamedSelection</code> itself is more lenient (it accepts any ring of three or more finite points), so the check happens when the SQL is written.</p>
+  <p>The last part of the cell shows the <code>region</code> option. A page that asks about the same region many times, on a large table, can compute the rows inside it once, keep them in a table, and have <code>selectionSql</code> refer to that table. <code>region(ring, at, columns)</code> returns the condition to use for one region at one place name; the cell builds one small table per region with <code>regionPredicate</code>, named after <code>ringKey(ring)</code>.</p>
+  <figure class="example" data-title="2.4 · Refused selections and the region callback" data-needs="2.2">
+  <script type="text/plain">
+    if (!ctx.db) throw new Error("Run cell 2.2 first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {NamedSelection, ringKey} = autk.core, {selectionSql, regionPredicate} = autk.db;
+    const selectionOf = place => { const s = new NamedSelection("Test", "#888"); s.addPlace(place); return s; };
+
+    const attempts = {
+      "A bow tie (edges cross)": () => selectionSql(
+        selectionOf({kind: "region", ring: [[-74.01, 40.71], [-74, 40.72], [-74, 40.71], [-74.01, 40.72], [-74.01, 40.71]]}),
+        ctx.layout, {at: ["pickup"]}),
+      "An unclosed ring": () => selectionSql(
+        selectionOf({kind: "region", ring: [[-74.01, 40.71], [-74, 40.71], [-74, 40.72], [-74.01, 40.72]]}),
+        ctx.layout, {at: ["pickup"]}),
+      "A name that is not in the layout": () => selectionSql(selectionOf(ctx.west), ctx.layout, {at: ["origin"]}),
+      "A feature of a layer with no link column": () => selectionSql(
+        selectionOf({kind: "feature", layer: "zones", id: "A7"}), ctx.layout, {at: ["pickup"]}),
+    };
+    table(Object.entries(attempts).map(([attempt, run]) => {
+      try { return {attempt, result: run()}; } catch (e) { return {attempt, result: e.message}; }
+    }));
+
+    // Awkward column names are quoted, and a string id becomes a quoted literal.
+    show(selectionSql(selectionOf({kind: "feature", layer: "zones", id: "O'Hare"}),
+      {end: {links: {zones: "do"}}}, {at: ["end"]}));
+
+    // Cached regions: compute the trips inside each region once, then refer to that table.
+    const westBox = selectionOf({kind: "region", ring: ctx.rings.west});
+    const cacheName = (ring, at) => `region_${ringKey(ring)}_${at}`;
+    for (const place of westBox.places) {
+      await ctx.db.rawQuery({
+        query: `SELECT id FROM trips WHERE ${regionPredicate(place.ring, ctx.layout.pickup.location)}`,
+        output: {type: "CREATE_TABLE", tableName: cacheName(place.ring, "pickup")},
+      });
+    }
+    const where = selectionSql(westBox, ctx.layout, {
+      at: ["pickup"],
+      region: (ring, at, columns) => `id IN (SELECT id FROM ${cacheName(ring, at)})`,
+    });
+    show(where);
+    const rows = await ctx.db.rawQuery({query: `SELECT id FROM trips WHERE ${where} ORDER BY id`, output: {type: "RETURN_OBJECT"}});
+    return {pickupsInTheWestSquare: rows.map(r => Number(r.id))};
+  </script>
+  </figure>
+</section>
+
+<section id="drawing">
+  <h2><span class="num">3</span>Drawing on the map</h2>
+  <p><code>RegionDrawer</code> is a drawing tool that sits over a map. While a tool is active, a transparent SVG over the canvas takes the pointer; with the tool <code>none</code>, the pointer goes back to the map for panning and picking. The mouse wheel zooms the map in either case, and a shape in progress stays fixed to the ground while the view changes.</p>
+<pre><code>const drawer = new RegionDrawer(map, host, {color: () => selection.color});
+drawer.setTool("polygon");   // "none" | "polygon" | "rectangle" | "arrow"</code></pre>
+  <p><code>host</code> is the positioned element that contains the canvas (the <code>position: relative</code> box of every map on these pages). The <code>color</code> option is a function, called on every redraw, so the shape in progress can follow a selection's color.</p>
+  <div class="table-wrap"><table class="fields">
+    <tr><th>Tool</th><th>Gesture</th><th>Event</th></tr>
+    <tr><td><code>rectangle</code></td><td>Drag from one corner to the opposite one. Drags shorter than 8 pixels are ignored.</td><td><code>RegionDrawerEvent.REGION</code> with <code>{ring}</code></td></tr>
+    <tr><td><code>polygon</code></td><td>Click each vertex. Finish with a double-click, with Enter, or by clicking the first vertex again (three vertices at least). Escape cancels.</td><td><code>RegionDrawerEvent.REGION</code> with <code>{ring}</code></td></tr>
+    <tr><td><code>arrow</code></td><td>Drag from the start to the end.</td><td><code>RegionDrawerEvent.ARROW</code> with <code>{from, to}</code></td></tr>
+  </table></div>
+  <p>The drawer reports geometry and nothing else: a closed ring of <code>[longitude, latitude]</code>, or the two ends of an arrow. It does not know about selections. The application decides what a shape means, which is why the same tool can feed a query, an annotation or a measurement.</p>
+
+  <h3>3.1 Feeding a selection</h3>
+  <p>In the cell below, a region goes straight into a <code>NamedSelection</code> as a region place. An arrow needs one more decision, because a flow joins two <em>places</em> and the drawer gives two <em>points</em>. This cell resolves each end to the drawn region under it, or else to the neighborhood under it (with <code>pointInGeometry</code>), and adds a flow between the two.</p>
+  <p>To show the result, the cell registers the selection with <code>map.addNamedSelection(selection)</code>. From then on the map draws the selection's regions in its color and its flow arrows, and redraws them whenever the selection changes. Feature places are not drawn for you, so the cell highlights the neighborhoods at the ends of arrows with <code>map.setSelection()</code>.</p>
+  <p>Try it: draw a rectangle, then a polygon, then an arrow from one neighborhood to another. Press <strong>Undo</strong> to take back the last shape. Choose <strong>Pan</strong> to move the map again; the wheel zooms at any time, and Shift + drag (in Pan) tilts the view, after which rectangles are still rectangles on the ground.</p>
+  <figure class="example" data-title="3.1 · Draw regions and arrows into a selection" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run cell 0.2 first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {NamedSelection, SelectionEvent, pointInRing, pointInGeometry, ringKey} = autk.core;
+    const {AutkMap, RegionDrawer, RegionDrawerEvent} = autk.map;
+    const features = ctx.neighborhoods.features;
+
+    const bar = document.createElement("p");
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    const info = document.createElement("div");
+    out.append(bar, box, info);
+
+    const map = new AutkMap(canvas, {showUi: false});
+    await map.init();
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.fitBounds();
+    map.draw();
+
+    const study = new NamedSelection("Study area", "#8054a5");
+    map.addNamedSelection(study);   // the map now draws this selection's regions and flow arrows
+
+    // The drawer reports geometry; this code decides which selection gets it and what it means.
+    const drawer = new RegionDrawer(map, box, {color: () => study.color});
+    drawer.events.on(RegionDrawerEvent.REGION, ({ring}) => study.addPlace({kind: "region", ring}));
+
+    const locate = point => {
+      const region = [...study.places].reverse().find(p => p.kind === "region" && pointInRing(point, p.ring));
+      if (region) return region;
+      const feature = features.find(f => pointInGeometry(point, f.geometry));
+      return feature ? {kind: "feature", layer: "neighborhoods", id: feature.properties.nta2020} : null;
+    };
+    drawer.events.on(RegionDrawerEvent.ARROW, ({from: a, to: b}) => {
+      const from = locate(a), to = locate(b);
+      if (from && to) study.addFlow({from, to, a, b});
+    });
+
+    // Everything below reads the selection. It runs after every change, whatever caused it.
+    const label = place => place.kind === "region"
+      ? `region ${ringKey(place.ring)} (${place.ring.length - 1} vertices)`
+      : features.find(f => f.properties.nta2020 === place.id).properties.ntaname;
+    const render = () => {
+      const ends = study.flows.flatMap(f => [f.from, f.to]).filter(p => p.kind === "feature").map(p => p.id);
+      map.setSelection("neighborhoods", features.flatMap((f, i) => ends.includes(f.properties.nta2020) ? [i] : []));
+      const rows = [
+        ...study.places.map(p => ({kind: "place", what: label(p)})),
+        ...study.flows.map(f => ({kind: "flow", what: label(f.from) + " → " + label(f.to)})),
+      ];
+      info.replaceChildren();
+      if (rows.length) { table(rows); info.append(out.lastChild); }   // table() appends to `out`; move it into `info`
+      else info.textContent = "The selection is empty. Choose a tool and draw on the map.";
+    };
+    study.events.on(SelectionEvent.CHANGE, render);
+
+    const buttons = {};
+    for (const tool of ["none", "rectangle", "polygon", "arrow"]) {
+      const button = buttons[tool] = document.createElement("button");
+      button.textContent = tool === "none" ? "Pan" : tool[0].toUpperCase() + tool.slice(1);
+      button.onclick = () => {
+        drawer.setTool(tool);
+        for (const [name, b] of Object.entries(buttons)) b.style.fontWeight = name === drawer.tool ? "800" : "";
+      };
+      bar.append(button, " ");
+    }
+    for (const [text, action] of [["Undo", () => study.undo()], ["Clear", () => study.clear()]]) {
+      const button = document.createElement("button");
+      button.textContent = text;
+      button.onclick = action;
+      bar.append(button, " ");
+    }
+    buttons.rectangle.click();
+    render();
+    ctx.study = study;
+    ctx.drawMap = map;
+  </script>
+  </figure>
+  <p>Because the selection is the only state, <strong>Undo</strong> and <strong>Clear</strong> are one line each, and they did not need to know that a map was listening. The selection is also in <code>ctx.study</code>: open the browser console and run <code>ctx.study.color = "#287a4b"</code> to see the map follow.</p>
+
+  <h3>3.2 Between pixels and coordinates</h3>
+  <p>The drawer is built on two public methods of the map, and your own tools can use them too:</p>
+  <ul>
+    <li><code>map.screenToLonLat(px, py)</code> returns the <code>[longitude, latitude]</code> under a position on the canvas, in pixels from its top-left corner as displayed. It returns <code>null</code> where the view ray misses the ground, such as above the horizon of a tilted view, and before the map has a layer.</li>
+    <li><code>map.lonLatToScreen(longitude, latitude)</code> is the inverse. The result may lie outside the canvas, and is <code>null</code> for a point behind the camera.</li>
+  </ul>
+  <p>The cell shows the coordinates under the pointer, and keeps an HTML marker over the Empire State Building as you pan, zoom and tilt (Shift + drag). The marker is an ordinary <code>&lt;div&gt;</code>, repositioned whenever the camera changes.</p>
+  <figure class="example" data-title="3.2 · Pixels to coordinates and back" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run cell 0.2 first.");
+    const {AutkMap} = (await import("@urban-toolkit/autk")).map;
+
+    const readout = document.createElement("p");
+    readout.className = "status";
+    readout.textContent = "Move the pointer over the map.";
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 380px; overflow: hidden;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    const marker = document.createElement("div");
+    marker.style.cssText = "position: absolute; width: 12px; height: 12px; margin: -8px 0 0 -8px; border-radius: 50%;"
+      + " background: #d6336c; border: 2px solid #fff; pointer-events: none;";
+    box.append(canvas, marker);
+    out.append(readout, box);
+
+    const map = new AutkMap(canvas, {showUi: false});
+    await map.init();
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.fitBounds();
+    map.draw();
+
+    // Coordinates to pixels: keep the marker over one place on the ground.
+    const empireState = [-73.9857, 40.7484];
+    const place = () => {
+      const at = map.lonLatToScreen(...empireState);
+      marker.hidden = !at;
+      if (at) { marker.style.left = at[0] + "px"; marker.style.top = at[1] + "px"; }
+    };
+    map.camera.addChangeListener(place);
+    place();
+
+    // Pixels to coordinates: what is under the pointer.
+    canvas.addEventListener("pointermove", event => {
+      const rect = canvas.getBoundingClientRect();
+      const at = map.screenToLonLat(event.clientX - rect.left, event.clientY - rect.top);
+      readout.textContent = at ? `longitude ${at[0].toFixed(5)}, latitude ${at[1].toFixed(5)}` : "No ground under the pointer.";
+    });
+
+    // A round trip through the middle of the canvas.
+    const rect = canvas.getBoundingClientRect();
+    const center = map.screenToLonLat(rect.width / 2, rect.height / 2);
+    ctx.coordMap = map;
+    return {canvasCenter: [rect.width / 2, rect.height / 2], lonLat: center, backToPixels: map.lonLatToScreen(...center)};
+  </script>
+  </figure>
+  <p>Both methods work on the ground plane (elevation 0), or on the terrain surface when the map has terrain loaded.</p>
+</section>
+
+<section id="editor">
+  <h2><span class="num">4</span>The built-in selection editor</h2>
+  <p>Cell 3.1 wired a drawer, buttons and a selection by hand. For the common case the map has an editor that does all of it. Turn it on with the <code>selection</code> flag of the <code>showUi</code> option (it is off by default), or later with <code>map.updateUi({selection: true})</code>:</p>
+<pre><code>const map = new AutkMap(canvas, {showUi: {menu: true, legend: true, selection: true}});</code></pre>
+  <p>A vertical toolbar appears in the top-right corner of the map. Hover a button to read its name.</p>
+  <div class="table-wrap"><table class="fields">
+    <tr><th>Button</th><th>What it does</th></tr>
+    <tr><td>Arrow</td><td>Drag from inside one drawn region to inside another to create a flow between them. An arrow that does not start and end in drawn regions is ignored, and so is a second arrow between the same two regions.</td></tr>
+    <tr><td>Polygon, Rectangle</td><td>Draw a region, with the gestures of Section 3. A polygon whose edges cross is ignored.</td></tr>
+    <tr><td>Move</td><td>Drag a region to a new position. Arrows attached to it follow. Escape cancels a drag; Shift + drag still rotates the map.</td></tr>
+    <tr><td>Undo</td><td>Takes back the most recent region or arrow. Arrows that depended on a removed region go with it.</td></tr>
+    <tr><td>Delete</td><td>Click a region or an arrow to remove it. The target turns red under the pointer.</td></tr>
+  </table></div>
+  <p>Clicking the active tool again returns to normal navigation. The same tools are available from code with <code>map.setSelectionTool(tool)</code>, where <code>tool</code> is one of <code>none</code>, <code>arrow</code>, <code>polygon</code>, <code>rectangle</code>, <code>move</code> and <code>delete</code>.</p>
+  <p>The editor's model differs from cell 3.1 in one way: <strong>every shape becomes its own selection</strong>. Each region you draw creates a new <code>NamedSelection</code> named "Selection A", "Selection B" and so on, with the next color of a built-in palette (or the single color given as the <code>selectionColor</code> map option). Each arrow creates a selection that holds one flow between two region places. When Undo or Delete empties a selection, the editor removes it from the map.</p>
+  <p>To read what the editor edits:</p>
+  <ul>
+    <li><code>map.namedSelections</code> is the list of selections on the map, and <code>map.activeNamedSelection</code> the most recently created or activated one.</li>
+    <li><code>MapEvent.NAMED_SELECTION</code> fires when a selection is added, removed or edited, with <code>{active, selections, changed}</code>.</li>
+    <li><code>map.createNamedSelection(name?, color?)</code> creates and registers a selection from code, and <code>map.addNamedSelection(selection)</code> registers one you built yourself, as in cell 3.1. The editor moves, deletes and undoes these like its own.</li>
+  </ul>
+  <p>The cell starts with two regions and an arrow between them, created from code, and lists the map's selections under the map. Draw another rectangle, drag an arrow from it to one of the others, move a region and watch the arrow follow, then delete things.</p>
+  <figure class="example" data-title="4.1 · The selection editor" data-needs="0.2">
+  <script type="text/plain">
+    if (!ctx.neighborhoods) throw new Error("Run cell 0.2 first.");
+    const {AutkMap, MapEvent} = (await import("@urban-toolkit/autk")).map;
+
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 480px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    const info = document.createElement("div");
+    out.append(box, info);
+
+    const map = new AutkMap(canvas, {showUi: {selection: true}});   // only the selection editor; no layer menu or legend
+    await map.init();
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.fitBounds();
+
+    const list = selections => {
+      info.replaceChildren();
+      table(selections.map(s => ({
+        name: s.name,
+        color: s.color,
+        regions: s.places.filter(p => p.kind === "region").length,
+        flows: s.flows.length,
+        active: s === map.activeNamedSelection ? "yes" : "",
+      })));
+      info.append(out.lastChild);   // table() appends to `out`; move it into `info`
+    };
+    map.events.on(MapEvent.NAMED_SELECTION, ({selections}) => list(selections));
+
+    // Two regions and a flow between them, created from code. The editor treats them like drawn ones.
+    // With no color given, each selection takes the next color of the map's palette.
+    const midtown = [[-73.994, 40.746], [-73.968, 40.746], [-73.968, 40.766], [-73.994, 40.766], [-73.994, 40.746]];
+    const downtown = [[-74.015, 40.703], [-73.988, 40.703], [-73.988, 40.728], [-74.015, 40.728], [-74.015, 40.703]];
+    map.createNamedSelection("Midtown").addPlace({kind: "region", ring: midtown});
+    map.createNamedSelection("Downtown").addPlace({kind: "region", ring: downtown});
+    map.createNamedSelection("Midtown to Downtown").addFlow({
+      from: {kind: "region", ring: midtown},
+      to: {kind: "region", ring: downtown},
+      a: [-73.981, 40.756],
+      b: [-74.001, 40.715],
+    });
+
+    map.draw();
+    ctx.editorMap = map;
+  </script>
+  </figure>
+  <p>Behind the toolbar is a <code>SelectionOverlay</code>, which the map creates when the editor is enabled or a selection is registered. It runs its own <code>RegionDrawer</code>, draws the flow arrows, and handles move and delete. Regions themselves are drawn by the map in WebGPU, under buildings and draped over terrain when there is one. <code>SelectionOverlay</code> is exported for applications that want the editing behavior with a toolbar of their own, but most pages only need the <code>showUi</code> flag and the event.</p>
+</section>
+
+<section id="together">
+  <h2><span class="num">5</span>Putting it together</h2>
+  <p>This section connects the pieces into the loop the page has been building: a gesture on the map changes a selection, the selection becomes SQL, and a view shows the answer. The question is "at what hours do noise complaints happen <em>here</em>?", where "here" is any mix of picked neighborhoods and drawn regions.</p>
+
+  <h3>5.1 A table with a location and a link</h3>
+  <p>The table needs both kinds of columns. <code>longitude</code> and <code>latitude</code> are in the CSV, and serve as the <code>location</code>. The link to a neighborhood is not, so the cell computes it once with a spatial join in SQL: each event gets the code (<code>nta2020</code>) of the neighborhood polygon that covers it. It also extracts the hour of the day from the timestamp.</p>
+  <p>One thing to know about the row count: the neighborhoods are loaded first, so they define the area of the database workspace, and <code>autk-db</code> crops spatial layers loaded afterwards to that area. The CSV has 2,538 events; the 1,893 that fall inside a neighborhood polygon remain.</p>
+  <figure class="example" data-title="5.1 · Noise events with a neighborhood column">
+  <script type="text/plain">
+    const {AutkDb} = (await import("@urban-toolkit/autk")).db;
+    const db = new AutkDb();
+    await db.init();
+    await db.loadGeojson({
+      geojsonFileUrl: new URL("data/map/mnt_neighs.geojson", location.href).href,
+      outputTableName: "neighborhoods",
+    });
+    await db.loadCsv({
+      csvFileUrl: new URL("data/map/mnt_noise.csv", location.href).href,
+      outputTableName: "noise_points",
+      geometryColumns: true,     // builds a point geometry from the latitude and longitude columns
+    });
+    await db.rawQuery({
+      query: `SELECT e.key, e.longitude, e.latitude, hour(e.date) AS hour, n.properties->>'nta2020' AS nta
+              FROM noise_points e LEFT JOIN neighborhoods n ON ST_Covers(n.geometry, e.geometry)`,
+      output: {type: "CREATE_TABLE", tableName: "noise"},
+    });
+    ctx.noiseDb = db;
+    // One place per row, called "event": a point, and a link to the layer "neighborhoods".
+    ctx.noiseLayout = {event: {location: ["longitude", "latitude"], links: {neighborhoods: "nta"}}};
+
+    table(await db.rawQuery({query: "SELECT * FROM noise ORDER BY key LIMIT 5", output: {type: "RETURN_OBJECT"}}));
+    return await db.rawQuery({
+      query: "SELECT count(*) AS events, count(DISTINCT nta) AS neighborhoods_with_events FROM noise",
+      output: {type: "RETURN_OBJECT"},
+    });
+  </script>
+  </figure>
+
+  <h3>5.2 Map gesture, selection, SQL, view</h3>
+  <p>The cell has two sources of places and one consumer:</p>
+  <ul>
+    <li><strong>Picked neighborhoods.</strong> Double-click a neighborhood to pick it, and double-click others to add them. <code>MapEvent.CLICK</code> reports the picked feature indices; the cell turns them into feature places, by <code>nta2020</code> code, in a selection called <code>picked</code>. These are answered through the <code>nta</code> link column.</li>
+    <li><strong>Drawn regions.</strong> The selection editor of Section 4 is on. Each region drawn with it is a selection of the map, answered with <code>ST_Covers</code> on the coordinates.</li>
+    <li><strong>The consumer</strong> is one function, <code>refresh()</code>. It writes a condition for every selection with <code>selectionSql</code>, joins them with <code>OR</code>, and runs two queries: counts per hour for the bar chart, and coordinates for the points drawn on the map. With nothing selected it shows all events.</li>
+  </ul>
+  <p><code>refresh()</code> runs on every change of <code>picked</code> and on every <code>MapEvent.NAMED_SELECTION</code>. Change events are synchronous and can arrive faster than queries finish, so the function numbers its runs and drops an answer that is no longer the latest.</p>
+  <p>Try it: double-click the Upper West Side, then draw a rectangle over Midtown, then move the rectangle with the Move tool. The generated SQL under the map changes with each step. The chart and the pink points on the map show the matching events only. Flow arrows are ignored here, since a noise event has only one place.</p>
+  <figure class="example" data-title="5.2 · Noise by hour, for picked and drawn places" data-needs="0.2, 5.1">
+  <script type="text/plain">
+    if (!ctx.neighborhoods || !ctx.noiseDb) throw new Error("Run cells 0.2 and 5.1 first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {NamedSelection, SelectionEvent} = autk.core, {selectionSql} = autk.db;
+    const {AutkMap, MapEvent} = autk.map, {AutkPlot} = autk.plot;
+    const features = ctx.neighborhoods.features;
+    const query = q => ctx.noiseDb.rawQuery({query: q, output: {type: "RETURN_OBJECT"}});
+
+    const status = document.createElement("p");
+    status.className = "status";
+    const box = document.createElement("div");
+    box.style.cssText = "position: relative; width: 100%; height: 460px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "width: 100%; height: 100%; display: block;";
+    box.append(canvas);
+    const sql = document.createElement("pre");
+    sql.className = "val";
+    sql.style.cssText = "white-space: pre-wrap; max-height: 9em; overflow: auto;";
+    const chart = document.createElement("div");
+    out.append(status, box, sql, chart);
+
+    // ---- the map: neighborhoods to pick, and the selection editor to draw regions ----
+    const map = new AutkMap(canvas, {showUi: {selection: true}});
+    await map.init();
+    map.loadCollection("neighborhoods", {collection: ctx.neighborhoods, sourceCrs: "EPSG:4326"});
+    map.updateRenderInfo("neighborhoods", {isClick: true});
+    map.fitBounds();
+    map.draw();
+
+    // ---- the chart: one bar per hour of the day ----
+    const hours = d3.range(24).map(h => String(h).padStart(2, "0"));
+    const byHour = rows => ({
+      type: "FeatureCollection",
+      features: hours.map((hour, h) => ({
+        type: "Feature", geometry: null,
+        properties: {hour, events: Number(rows.find(r => Number(r.hour) === h)?.n ?? 0)},
+      })),
+    });
+    const plot = new AutkPlot(chart, {
+      type: "barchart",
+      collection: byHour(await query("SELECT hour, count(*) AS n FROM noise GROUP BY hour")),
+      attributes: {axis: ["hour", "events"]},
+      scales: {x: {domain: hours}},
+      labels: {axis: ["Hour of day", "Noise events"], title: "Noise events by hour"},
+      width: "auto",
+      height: 300,
+      margins: {left: 56, right: 20, top: 40, bottom: 56},
+    });
+
+    // ---- gesture -> selection: double-clicked neighborhoods become feature places ----
+    const picked = new NamedSelection("Picked neighborhoods", "#ad501f");
+    map.events.on(MapEvent.CLICK, ({layerId, selection}) => {
+      if (layerId !== "neighborhoods") return;
+      const wanted = selection.map(i => ({kind: "feature", layer: layerId, id: features[i].properties.nta2020}));
+      for (const place of [...picked.places]) if (!wanted.some(w => w.id === place.id)) picked.removePlace(place);
+      for (const place of wanted) picked.addPlace(place);   // ignored when already there
+    });
+
+    // ---- selection -> SQL -> views ----
+    let run = 0, shown = false;
+    async function refresh() {
+      const mine = ++run;
+      const selections = [picked, ...map.namedSelections].filter(s => s.places.length);
+      const where = selections.length
+        ? selections.map(s => selectionSql(s, ctx.noiseLayout, {at: ["event"]})).join("\n OR ")
+        : "true";
+      const [counts, points] = await Promise.all([
+        query(`SELECT hour, count(*) AS n FROM noise WHERE ${where} GROUP BY hour`),
+        query(`SELECT longitude, latitude FROM noise WHERE ${where}`),
+      ]);
+      if (mine !== run) return;   // a newer change arrived while the queries ran
+
+      sql.textContent = "WHERE " + where;
+      status.textContent = selections.length
+        ? `${points.length} noise events in ${selections.map(s => s.name).join(", ")}.`
+        : `${points.length} noise events (nothing selected). Double-click a neighborhood or draw a region.`;
+      plot.updateCollection(byHour(counts));
+
+      if (shown) map.removeLayer("matching");
+      shown = points.length > 0;
+      if (shown) {
+        map.loadCollection("matching", {
+          type: "points",
+          sourceCrs: "EPSG:4326",
+          collection: {type: "FeatureCollection", features: points.map(p => ({
+            type: "Feature", properties: {}, geometry: {type: "Point", coordinates: [p.longitude, p.latitude]},
+          }))},
+        });
+        map.updateRenderInfo("matching", {color: {r: 214, g: 51, b: 108, alpha: 1}, opacity: 0.8, pointSize: 120});
+      }
+      ctx.linked = {where, events: points.length, selections: selections.map(s => s.name)};
+    }
+    picked.events.on(SelectionEvent.CHANGE, refresh);
+    map.events.on(MapEvent.NAMED_SELECTION, refresh);
+    await refresh();
+    ctx.linkedMap = map;
+    ctx.picked = picked;
+  </script>
+  </figure>
+  <p>Things to notice in the result:</p>
+  <ul>
+    <li>A picked neighborhood contributes <code>"nta" IN ('MN0701')</code>; several picked neighborhoods share one <code>IN</code> list. A drawn region contributes a bounding box and an <code>ST_Covers</code> test. The table decides nothing about this: the kind of place does.</li>
+    <li>Neither the chart nor the points layer knows where a selection came from. Add a third source of places (a search box, a saved link) and <code>refresh()</code> stays the same.</li>
+    <li>On a large table, this is where the <code>region</code> callback of cell 2.4 pays off: moving a region would rebuild one cached table, and every chart on the page would reuse it.</li>
+  </ul>
+  <p>From here, the gallery of the Autark repository has a larger version of the same loop: the Manhattan taxi flow explorer, where arrows between drawn regions select trips by origin and destination with <code>flow: ["pickup", "dropoff"]</code>.</p>
+</section>
+
+<section id="credits">
+  <h2>Credits</h2>
+  <p>This page is new material for Autark 5 and has no Observable notebook behind it. The eight-trip sample and several explanations come from the selection lessons written for the TaxiVis port to Autark, and the final example follows the Manhattan taxi flow explorer in the Autark gallery. It is part of the tutorial <em>Urban Data Analytics with <a href="https://autarkjs.org">Autark</a></em>; see the <a href="index.html#authors">author list</a>. Manhattan neighborhoods and noise events are the files used by the <a href="map.html">map page</a>.</p>
+</section>
+</main>
+</div>
+<script type="module" src="tutorial.js"></script>
+</body>
+</html>

@@ -33,6 +33,7 @@
     <a href="map.html">04 · Maps</a>
     <a href="plot.html">05 · Plots</a>
     <a href="compute.html">06 · GPU computing</a>
+    <a href="selections.html">07 · Selections</a>
   </div>
   <h1>Urban data management with Autark DB</h1>
   <p class="lede">Load OpenStreetMap, GeoJSON, CSV with WKT and GeoTIFF into a spatial database that runs entirely in the browser, then query it with SQL and spatial joins.</p>
@@ -321,7 +322,67 @@
     return await db.getRaster("parks_heatmap");
   </script>
   </figure>
-  <div class="next-page">Next: <a href="plot.html">05 · Abstract data visualization with Autark Plot →</a> (notebook 04, <em>Autark Map</em>, is not included yet)</div>
+  <p>Raw counts on a coarse grid look blocky. <code>smoothingSigma</code> (new in Autark 5) applies a Gaussian blur to each band after aggregation and normalization. Its unit is grid cells, from 0 (the default, no smoothing) to 32. Omitting <code>groupBy</code> counts the nearby rows, which is the usual heatmap.</p>
+  <figure class="example" data-title="4.2 · A smoothed heatmap" data-needs="2.1">
+  <script type="text/plain">
+    const {db} = ctx;
+    if (!ctx.osm) throw new Error("Run cell 2.1 first.");
+    await db.setWorkspace("nyc");
+    await db.buildHeatmap({
+      tableJoinName: "table_osm_parks",
+      near: {distance: 200},
+      outputTableName: "parks_heatmap_smooth",
+      smoothingSigma: 1.5,
+      grid: {rows: 40, columns: 40},
+    });
+    return await db.getRaster("parks_heatmap_smooth");
+  </script>
+  </figure>
+
+  <h3>4.3 Filtering by a selection</h3>
+  <p>Applications rarely filter by a fixed condition. The user picks neighborhoods or draws a region, and the query follows. Autark 5 models that choice as a <strong>named selection</strong> (<code>NamedSelection</code>, in <code>autk-core</code>): a set of places, each a feature id or a drawn region, with optional flows between them. <code>selectionSql()</code> in <code>autk-db</code> compiles a selection into a SQL condition for a table whose columns you describe once in a <code>TableLayout</code>.</p>
+  <p>The cell builds a selection with one rectangular region around Battery Park (a closed ring of <code>[lon, lat]</code> positions) and asks for the parks whose geometry lies inside it. The layout says that the place called <code>park</code> is stored in the <code>geometry</code> column; <code>selectionSql()</code> projects the ring to the workspace CRS, quotes the identifiers, and tests containment with <code>ST_Covers</code>, so a park on the boundary counts as inside. An empty selection compiles to a condition that matches nothing.</p>
+  <figure class="example" data-title="4.3 · Parks inside a region" data-needs="2.1">
+  <script type="text/plain">
+    const {core, db: dbm} = await import("@urban-toolkit/autk");
+    const {db} = ctx;
+    if (!ctx.osm) throw new Error("Run cell 2.1 first.");
+    await db.setWorkspace("nyc");
+
+    const selection = new core.NamedSelection("Battery Park", "#d9480f");
+    selection.addPlace({kind: "region", ring: [[-74.020, 40.700], [-74.012, 40.700], [-74.012, 40.706], [-74.020, 40.706], [-74.020, 40.700]]});
+
+    const layout = {park: {geometry: "geometry"}};
+    const where = dbm.selectionSql(selection, layout, {at: ["park"]});
+
+    const pre = document.createElement("pre");
+    pre.textContent = "WHERE " + where;
+    pre.style.whiteSpace = "pre-wrap";
+    out.append(pre);
+
+    return await db.rawQuery({
+      query: `SELECT properties.name AS name, properties.leisure AS leisure
+              FROM table_osm_parks WHERE ${where} AND properties.name IS NOT NULL ORDER BY name`,
+      output: {type: "RETURN_OBJECT"},
+    });
+  </script>
+  </figure>
+  <p>The <a href="selections.html">selections chapter</a> covers named selections in full: places and flows, drawing regions on the map, and tables with origin and destination columns.</p>
+
+  <h3>4.4 Closing the database</h3>
+  <p>An <code>AutkDb</code> owns a DuckDB worker and the rasters it loaded. A page that creates databases repeatedly (a single-page application, or a notebook cell that is run again) should release them: <code>await db.destroy()</code> terminates the worker and frees the raster store. It is safe to call twice. The cell uses a throwaway database so that the one in <code>ctx.db</code> stays usable.</p>
+  <figure class="example" data-title="4.4 · Create and destroy a database">
+  <script type="text/plain">
+    const {AutkDb} = (await import("@urban-toolkit/autk")).db;
+    const scratch = new AutkDb();
+    await scratch.init();
+    const rows = await scratch.rawQuery({query: "SELECT 6 * 7 AS answer", output: {type: "RETURN_OBJECT"}});
+    await scratch.destroy();
+    await scratch.destroy();   // a second call does nothing
+    return rows;
+  </script>
+  </figure>
+  <div class="next-page">Next: <a href="map.html">04 · Geographical data visualization with Autark Map →</a></div>
 </section>
 
 <section id="credits">

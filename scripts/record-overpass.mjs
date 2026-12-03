@@ -3,6 +3,7 @@
 //   node scripts/record-overpass.mjs            # starts a recorder on http://localhost:8001
 //   (with `npm start` running in another terminal) open, and run all cells of, these pages:
 //     http://localhost:8000/db.html?overpass=record:http://localhost:8001
+//     http://localhost:8000/map.html?overpass=record:http://localhost:8001
 //     http://localhost:8000/compute.html?overpass=record:http://localhost:8001
 //     http://localhost:8000/formats.html?overpass=record:http://localhost:8001
 //

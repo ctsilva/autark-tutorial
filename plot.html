@@ -17,7 +17,13 @@
     <li><a href="#intro">Introduction</a></li>
     <li><a href="#basics">1. Autark Plot</a></li>
     <li><a href="#transform">2. Data transformation</a></li>
-    <li><a href="#interaction">3. Interactions</a></li>
+    <li><a href="#charts">3. Chart types</a></li>
+    <li><a href="#series">4. Series</a></li>
+    <li><a href="#axes">5. Axes and scales</a></li>
+    <li><a href="#color">6. Color and style</a></li>
+    <li><a href="#annotations">7. Reference annotations</a></li>
+    <li><a href="#interaction">8. Interactions</a></li>
+    <li><a href="#custom">9. Custom plots</a></li>
     <li><a href="#credits">Credits</a></li>
   </ol>
 </nav>
@@ -32,32 +38,34 @@
     <a href="map.html">04 · Maps</a>
     <span>05 · Plots</span>
     <a href="compute.html">06 · GPU computing</a>
+    <a href="selections.html">07 · Selections</a>
   </div>
   <h1>Abstract data visualization with Autark Plot</h1>
   <p class="lede">D3-based charts that read feature properties directly, and that emit and receive selections so several views stay linked.</p>
   <p>Autark is a modular toolkit for building urban visual analytics applications in the browser. Its modules share a common data model, so data retrieved from a spatial database, processed by a computation pipeline, displayed on a map and explored through charts stays connected throughout an application.</p>
-  <p>This page introduces <strong><code>autk-plot</code></strong>, the module for abstract data visualizations: reusable charts for distributions, relationships, categories and temporal patterns. Charts are not isolated outputs; they emit selections and react to selections produced by other charts or by an <code>autk-map</code> view. We introduce the data model, create a first chart, transform feature attributes into aggregated chart data, and connect several plots through interaction events.</p>
+  <p>This page introduces <strong><code>autk-plot</code></strong>, the module for abstract data visualizations: reusable charts for distributions, relationships, categories and temporal patterns. Charts are not isolated outputs; they emit selections and react to selections produced by other charts or by an <code>autk-map</code> view. We introduce the data model, create a first chart, and transform feature attributes into aggregated chart data. We then tour the chart types of Autark 5, group marks into series, control axes, colors and reference annotations, connect several plots through click, brush and hover events, and register a chart of our own.</p>
   <aside class="note">Cells share state through <code>ctx</code>; run them in order or use <strong>Run all above ▶▶</strong>. This page needs no network connection and no WebGPU.</aside>
 </section>
 
 <section id="basics">
   <h2><span class="num">1</span>Autark Plot</h2>
   <h3>1.1 What it is</h3>
-  <p><code>autk-plot</code> is a D3-based charting module for attributes stored in GeoJSON feature collections. A plot receives a container element and a configuration object: the chart type, the input collection, the attributes to encode, and optional labels, dimensions, transformations and interaction events. Supported chart types include scatter plots, bar charts, line charts, tables, heat matrices and parallel-coordinates plots, each mapping feature properties to visual channels such as position, color, size or category.</p>
+  <p><code>autk-plot</code> is a D3-based charting module for attributes stored in GeoJSON feature collections. A plot receives a container element and a configuration object: the chart type, the input collection, the attributes to encode, and optional labels, dimensions, transformations and interaction events. Autark 5 ships 24 chart types, from scatter plots, bar charts and line charts to box plots, heat matrices, parallel coordinates and tables (<a href="#charts">section 3</a>), each mapping feature properties to visual channels such as position, color, size or category.</p>
   <p>It reads values straight from <code>feature.properties</code>, with no separate table or data frame, so it works equally on data returned by <code>autk-db</code> and on data already loaded in <code>autk-map</code>. A typical configuration specifies:</p>
   <ul>
     <li>a <strong>chart type</strong>, such as <code>"scatterplot"</code> or <code>"barchart"</code>;</li>
     <li>a GeoJSON <strong>feature collection</strong>;</li>
     <li>the feature-property names used as <strong>attributes</strong>;</li>
     <li>human-readable <strong>labels</strong> for axes and titles;</li>
-    <li>optional <strong>transformations</strong>, such as binning or aggregation; and</li>
-    <li>optional <strong>events</strong> that enable clicks or brushing.</li>
+    <li>optional <strong>transformations</strong>, such as binning or aggregation;</li>
+    <li>optional <strong>ticks</strong>, <strong>scales</strong> and <strong>style</strong> settings for axes and colors; and</li>
+    <li>optional <strong>events</strong> that enable clicks, brushing or hovering.</li>
   </ul>
 
   <h3>1.2 The feature-centric model</h3>
   <p>Autark takes the <strong>geographical feature</strong> as the atomic unit of the toolkit. Many urban visual analytics systems get complicated because data and interaction operate at different levels of abstraction: a database returns rows, a renderer consumes buffers, a user interaction produces a pixel coordinate or a brush box. Autark collapses these levels into one principle: <strong>all modules operate on features</strong>.</p>
   <img class="fig" src="data/plot/feature.png" width="600" alt="A feature is a geometry, a set of named attributes and an identifier">
-  <p>A <strong>feature</strong> is a triple <code>f = (g, A, id)</code> where <code>g</code> is the geometry, <code>A</code> the set of named attributes and <code>id</code> the unique identifier. A <strong>collection</strong> is <code>C = {f1, f2, ..., fn}</code> and a <strong>selection</strong> is a subset of feature identifiers <code>S</code> drawn from that collection. This is why the same objects flow across modules:</p>
+  <p>A <strong>feature</strong> is a triple <code>f = (g, A, id)</code> where <code>g</code> is the geometry, <code>A</code> the set of named attributes and <code>id</code> the unique identifier. A <strong>collection</strong> is <code>C = {f1, f2, ..., fn}</code> and a <strong>selection</strong> is a subset of feature identifiers <code>S</code> drawn from that collection. In <code>autk-plot</code> the identifier of a feature is its position in the collection's <code>features</code> array, starting at 0. This is why the same objects flow across modules:</p>
   <ul>
     <li><code>autk-db</code> returns a feature collection;</li>
     <li><code>autk-map</code> renders feature geometries;</li>
@@ -78,7 +86,7 @@
     };
   </script>
   </figure>
-  <p>To create a chart use the <code>AutkPlot</code> constructor with two arguments: an HTML container that determines where the chart is rendered, and a configuration object. <code>type</code> picks the chart (<code>"scatterplot"</code>), <code>collection</code> supplies the features, <code>attributes.axis</code> maps property names to the x and y axes, <code>labels</code> gives readable axis labels and a title, and <code>width</code> and <code>height</code> are in pixels.</p>
+  <p>To create a chart use the <code>AutkPlot</code> constructor with two arguments: an HTML container that determines where the chart is rendered, and a configuration object. <code>type</code> picks the chart (<code>"scatterplot"</code>), <code>collection</code> supplies the features, <code>attributes.axis</code> maps property names to the x and y axes, <code>labels</code> gives readable axis labels and a title, and <code>width</code> and <code>height</code> are in pixels (800 by 500 when omitted). <code>width: "auto"</code> makes the chart fill its container and redraw when the container is resized. <code>margins</code> reserves room around the drawing area for the title, the tick labels and the axis labels.</p>
   <figure class="example" data-title="1.3 · A scatter plot" data-needs="1.3">
   <script type="text/plain">
     if (!ctx.neighs) throw new Error("Run the previous cell first.");
@@ -94,23 +102,70 @@
         axis: ["shape_leng", "shape_area"],
       },
       labels: {
-        axis: ["Perimeter", "Area"],
+        axis: ["Perimeter (ft)", "Area (sq ft)"],
         title: "Perimeter vs Area",
       },
-      width: 800,
+      width: "auto",
       height: 420,
-      margins: {left: 25, right: 20, top: 50, bottom: 64},
+      margins: {left: 60, right: 20, top: 50, bottom: 64},
     });
+  </script>
+  </figure>
+  <p>The plot has no <code>events</code>, so it is static: it draws the marks and shows a tooltip, and nothing can be selected. <a href="#interaction">Section 8</a> turns interaction on.</p>
+
+  <h3>1.4 Derived attributes</h3>
+  <p>The file stores every property as text, and the two measures are in feet and square feet. A scatter plot converts numeric text on its own, but the rest of this page is easier to read with a few cleaner attributes. The next cell builds a second collection, <code>ctx.hoods</code>, with the same features in the same order (so feature ids match <code>ctx.neighs</code>) and these properties:</p>
+  <ul>
+    <li><code>name</code> and <code>abbrev</code>: the neighborhood name and its short form;</li>
+    <li><code>district</code>: the community district, <code>MN01</code> to <code>MN12</code> (<code>MN64</code> is Central Park);</li>
+    <li><code>part</code>: <code>Downtown</code> (districts 1 to 3), <code>Midtown</code> (4 to 6) or <code>Uptown</code> (the rest);</li>
+    <li><code>kind</code>: <code>Residential</code>, <code>Park</code> or <code>Other</code>, from the <code>ntatype</code> code;</li>
+    <li><code>area</code> in km² and <code>perimeter</code> in km, as numbers;</li>
+    <li><code>compactness</code>: 4π · area / perimeter², which is 1 for a circle and close to 0 for a long or ragged shape;</li>
+    <li><code>calls</code>: twelve monthly values <code>{timestamp, value}</code>. The file has no time series, so these numbers are <strong>made up</strong> (a seasonal curve scaled by area) only to give the line charts something to draw.</li>
+  </ul>
+  <figure class="example" data-title="1.4 · Derive attributes" data-needs="1.3">
+  <script type="text/plain">
+    if (!ctx.neighs) throw new Error("Run cell 1.3 first.");
+    const kinds = {0: "Residential", 6: "Other", 9: "Park"};
+    const peak = {Downtown: 5, Midtown: 11, Uptown: 7};   // month of the made-up seasonal peak
+    const months = d3.range(12).map(m => `2025-${String(m + 1).padStart(2, "0")}`);
+
+    const features = ctx.neighs.features.map((feature, i) => {
+      const p = feature.properties;
+      const number = Number(p.cdta2020.slice(2));
+      const part = number <= 3 ? "Downtown" : number <= 6 ? "Midtown" : "Uptown";
+      const area = Number(p.shape_area) * 0.09290304 / 1e6;   // square feet to km²
+      const perimeter = Number(p.shape_leng) * 0.0003048;     // feet to km
+      const calls = months.map((timestamp, m) => ({
+        timestamp,
+        value: Math.round(40 * area * (1 + 0.5 * Math.cos((m - peak[part]) * Math.PI / 6)) + (i % 7)),
+      }));
+      return {
+        type: "Feature",
+        geometry: feature.geometry,
+        properties: {
+          name: p.ntaname, abbrev: p.ntaabbrev, district: p.cdta2020, part, kind: kinds[p.ntatype],
+          area, perimeter, compactness: 4 * Math.PI * area / perimeter ** 2, calls,
+        },
+      };
+    });
+    ctx.hoods = {type: "FeatureCollection", features};
+
+    table(features.slice(0, 6).map(({properties: p}) => ({
+      name: p.name, district: p.district, part: p.part, kind: p.kind,
+      area: p.area.toFixed(2), perimeter: p.perimeter.toFixed(1), compactness: p.compactness.toFixed(2),
+    })));
   </script>
   </figure>
 </section>
 
 <section id="transform">
   <h2><span class="num">2</span>Data transformation</h2>
-  <p><code>autk-plot</code> may need to pre-process a <code>FeatureCollection</code> before drawing. A bar chart, for example, usually cannot use the raw collection, since it needs binned, sorted or aggregated values rather than one mark per feature. The <code>transform</code> option lets you bin, sort, aggregate arrays and reduce time series without leaving the charting API.</p>
+  <p><code>autk-plot</code> may need to pre-process a <code>FeatureCollection</code> before drawing. A histogram, for example, cannot use the raw collection, since it needs one bar per range of values rather than one mark per feature. The <code>transform</code> option lets you bin, sort, aggregate arrays and reduce time series without leaving the charting API.</p>
   <h3>2.1 The <code>@transform</code> placeholder</h3>
-  <p>The <code>@transform</code> placeholder tells the plot where the output of a transformation goes in the chart configuration. A transform computes new values, and those must be connected to one of the chart's visual channels. Instead of naming a property of the original collection, write <code>@transform</code> to say that this channel receives the derived result.</p>
-  <p>With <code>binning-1d</code>, the transform produces an aggregated value for each bin, so <code>@transform</code> goes in <code>attributes.axis[1]</code>, where the bar height reads those computed values.</p>
+  <p>A transform computes a new value for each mark, and that value goes to one of the chart's visual channels. The <code>@transform</code> placeholder marks that channel: instead of naming a property of the original collection, write <code>@transform</code> after the input columns in <code>attributes.axis</code> (or in <code>attributes.color</code> when the chart draws the value as a color). In Autark 5 the placeholder is optional and only documents the configuration; the transform decides where its value goes.</p>
+  <p>With <code>binning-1d</code>, the transform splits the values of <code>attributes.axis[0]</code> into ranges and produces one aggregated value for each range, which becomes the bar height. <code>reducer</code> is one of <code>count</code>, <code>sum</code>, <code>avg</code>, <code>min</code> and <code>max</code>; every reducer except <code>count</code> also needs <code>value</code>, the property to aggregate. Empty ranges are kept with a height of 0, so the histogram has no gaps.</p>
   <figure class="example" data-title="2.1 · A histogram with binning-1d" data-needs="1.3">
   <script type="text/plain">
     if (!ctx.neighs) throw new Error("Run cell 1.3 first.");
@@ -124,39 +179,566 @@
       collection: ctx.neighs,
       attributes: {axis: ["shape_area", "@transform"]},
       labels: {
-        axis: ["Area range", "Count"],
+        axis: ["Area range (sq ft)", "Count"],
         title: "Area histogram",
       },
       transform: {
         preset: "binning-1d",
         options: {bins: 12, reducer: "count"},
       },
-      width: 800,
+      width: "auto",
       height: 420,
-      margins: {left: 25, right: 20, top: 50, bottom: 64},
+      margins: {left: 50, right: 20, top: 50, bottom: 80},
+    });
+  </script>
+  </figure>
+  <h3>2.2 The transform presets</h3>
+  <p>Each chart type reads the rows of one or more presets, and several of the chart types in the next section exist only on top of a transform. The presets of Autark 5 are:</p>
+  <ul>
+    <li><code>binning-1d</code>: ranges of a numeric column, or the categories of a text column (bar, pie, donut, waffle);</li>
+    <li><code>binning-2d</code>: a grid over two columns, with the value drawn as a color (heat matrix);</li>
+    <li><code>binning-hex</code>: hexagonal bins over two numeric columns (hexbin);</li>
+    <li><code>box-stats</code>: quartiles, whiskers and outliers of a numeric column for each category (box plot);</li>
+    <li><code>density</code>: a kernel density estimate, optionally one for each category (density, violin);</li>
+    <li><code>cumulative</code>: running totals over ordered bars (ECDF, Pareto);</li>
+    <li><code>hierarchy</code>: nested groups from several categorical columns (stacked bar, treemap, sunburst);</li>
+    <li><code>flows</code>: links between the categories of consecutive columns (Sankey, chord);</li>
+    <li><code>fold</code>: one value for each category and measure (radar);</li>
+    <li><code>reduce-series</code> and <code>binning-events</code>: arrays of timestamped values stored in a property, reduced across features or bucketed by hour, day, weekday, month or year (line, area, calendar);</li>
+    <li><code>sort</code>: reorders rows without aggregating them (table).</li>
+  </ul>
+  <p>A chart refuses a preset it cannot draw, and the error message names the presets it accepts.</p>
+</section>
+
+<section id="charts">
+  <h2><span class="num">3</span>Chart types</h2>
+  <p>In Autark 4 each chart was a separate class. In Autark 5 every chart, built-in or your own, is a <em>definition</em> in one registry, and <code>AutkPlot</code> draws whichever definition <code>type</code> names. This section lists the registry and then draws a sample of it on the collection from cell 1.4.</p>
+  <h3>3.1 What is registered</h3>
+  <p>There is no function that lists the registry, but <code>hasRegisteredPlot(name)</code> tests a name and <code>registeredPlot(name)</code> returns the (frozen) definition. A definition says which transforms the chart reads (<code>transforms</code>), whether one is mandatory (<code>requiresTransform</code>), and whether the chart supports series (<a href="#series">section 4</a>) and reference annotations (<a href="#annotations">section 7</a>). The cell prints this for the 24 built-in names.</p>
+  <figure class="example" data-title="3.1 · The built-in chart types">
+  <script type="text/plain">
+    const {hasRegisteredPlot, registeredPlot} = (await import("@urban-toolkit/autk")).plot;
+
+    const names = [
+      "scatterplot", "bubble", "hexbin", "heatmatrix", "parallel-coordinates", "table",
+      "barchart", "stackedbar", "pie", "donut", "waffle", "treemap", "sunburst", "pareto",
+      "boxplot", "violin", "density", "ecdf", "radar",
+      "linechart", "areachart", "calendar", "sankey", "chord",
+    ];
+
+    table(names.filter(hasRegisteredPlot).map(name => {
+      const definition = registeredPlot(name);
+      return {
+        type: name,
+        transforms: (definition.transforms ?? ["any"]).join(", "),
+        "transform required": definition.requiresTransform ? "yes" : "",
+        series: definition.series ? "yes" : "",
+        annotations: definition.annotations ? "yes" : "",
+      };
+    }));
+    return {"not a chart": hasRegisteredPlot("histogram")};
+  </script>
+  </figure>
+  <p>In the <code>transforms</code> column, <code>category-value</code> and <code>series</code> are not presets but row shapes: the chart also draws the rows of any transform you register yourself that produces that shape. There is no <code>histogram</code> type: a histogram is a <code>barchart</code> with <code>binning-1d</code>, as in cell 2.1.</p>
+
+  <h3>3.2 Categories and parts of a whole</h3>
+  <p>A <code>barchart</code> without a transform draws one bar per feature: <code>axis[0]</code> is the label and <code>axis[1]</code> the value. <code>topK</code> keeps the <code>k</code> largest bars, in their original order; <code>others: true</code> would gather the rest into one extra bar. With <code>binning-1d</code> on a text column the same chart counts features per category.</p>
+  <p>A <code>stackedbar</code> needs the <code>hierarchy</code> transform and two categorical columns, the group and the subgroup. Here each bar is a part of Manhattan, split by kind of neighborhood, and the height is the summed area. <code>treemap</code> and <code>sunburst</code> read the same transform.</p>
+  <figure class="example" data-title="3.2 · Bars and stacked bars" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    new AutkPlot(host(), {
+      type: "barchart",
+      collection: ctx.hoods,
+      attributes: {axis: ["abbrev", "area"]},
+      topK: {k: 12},
+      labels: {axis: ["Neighborhood", "Area (km²)"], title: "The 12 largest neighborhoods"},
+      width: "auto", height: 320,
+      margins: {left: 55, right: 20, top: 50, bottom: 90},
+    });
+
+    new AutkPlot(host(), {
+      type: "stackedbar",
+      collection: ctx.hoods,
+      attributes: {axis: ["part", "kind", "@transform"]},
+      transform: {preset: "hierarchy", options: {reducer: "sum", value: "area"}},
+      labels: {axis: ["Part of Manhattan", "Area (km²)"], title: "Area by part and kind"},
+      width: "auto", height: 320,
+      margins: {left: 55, right: 20, top: 60, bottom: 60},
+    });
+  </script>
+  </figure>
+
+  <h3>3.3 Distributions</h3>
+  <p>A <code>boxplot</code> summarizes a numeric column for each category with the <code>box-stats</code> transform: the box spans the quartiles, the whiskers reach 1.5 times the interquartile range (change it with <code>options.whisker</code>), and points beyond them are drawn as outliers. An <code>ecdf</code> uses the <code>cumulative</code> transform to show, for each value, the share of features at or below it. <code>violin</code> and <code>density</code> draw the same kind of data as smoothed curves.</p>
+  <figure class="example" data-title="3.3 · Box plot and ECDF" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    new AutkPlot(host(), {
+      type: "boxplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["part", "area", "@transform"]},
+      transform: {preset: "box-stats"},
+      labels: {axis: ["Part of Manhattan", "Area (km²)"], title: "Neighborhood area by part"},
+      width: "auto", height: 320,
+      margins: {left: 55, right: 20, top: 50, bottom: 60},
+    });
+
+    new AutkPlot(host(), {
+      type: "ecdf",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "@transform"]},
+      transform: {preset: "cumulative"},
+      labels: {axis: ["Area (km²)", "Share of neighborhoods"], title: "Cumulative distribution of area"},
+      width: "auto", height: 320,
+      margins: {left: 55, right: 20, top: 50, bottom: 60},
+    });
+  </script>
+  </figure>
+
+  <h3>3.4 Two attributes at once</h3>
+  <p>When a scatter plot has too many points, bin them. A <code>heatmatrix</code> uses <code>binning-2d</code> to count features in a grid (<code>binsX</code> by <code>binsY</code> for numeric columns, one cell per category for text columns) and draws the count as a color. A <code>hexbin</code> uses <code>binning-hex</code> with hexagons of <code>radius</code> pixels. In both the transform output goes to the color channel, so <code>@transform</code> is written in <code>attributes.color</code>. With 38 neighborhoods the binning is only illustrative.</p>
+  <figure class="example" data-title="3.4 · Heat matrix and hexbin" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    new AutkPlot(host(), {
+      type: "heatmatrix",
+      collection: ctx.hoods,
+      attributes: {axis: ["district", "kind"], color: "@transform"},
+      transform: {preset: "binning-2d"},
+      labels: {axis: ["District", "Kind"], title: "Neighborhoods by district and kind"},
+      width: "auto", height: 260,
+      margins: {left: 90, right: 20, top: 50, bottom: 80},
+    });
+
+    new AutkPlot(host(), {
+      type: "hexbin",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"], color: "@transform"},
+      transform: {preset: "binning-hex", options: {radius: 22}},
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Area and perimeter, in hexagons"},
+      width: "auto", height: 340,
+      margins: {left: 55, right: 20, top: 50, bottom: 60},
+    });
+  </script>
+  </figure>
+
+  <h3>3.5 Many attributes: parallel coordinates and tables</h3>
+  <p><code>parallel-coordinates</code> draws one vertical axis for each entry of <code>attributes.axis</code>, numeric or categorical, and one line per feature. A <code>table</code> lists the features with one column per attribute; <code>labels.axis</code> names the columns and <code>style.columnFormats</code> gives a D3 number format per column. The table sorts by its first column unless you pass the <code>sort</code> transform with another <code>column</code> or <code>direction</code>. The <code>filter</code> option, available on every chart, keeps only the features that satisfy one or more conditions before anything else runs; here it limits the table to Downtown.</p>
+  <figure class="example" data-title="3.5 · Parallel coordinates and a table" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    new AutkPlot(host(), {
+      type: "parallel-coordinates",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter", "compactness", "part"]},
+      labels: {title: "Four attributes of each neighborhood"},
+      width: "auto", height: 340,
+    });
+
+    new AutkPlot(host(), {
+      type: "table",
+      collection: ctx.hoods,
+      attributes: {axis: ["name", "kind", "area", "perimeter", "compactness"]},
+      labels: {axis: ["Neighborhood", "Kind", "Area (km²)", "Perimeter (km)", "Compactness"], title: "Downtown, largest first"},
+      style: {columnFormats: {area: ".2f", perimeter: ".1f", compactness: ".2f"}},
+      transform: {preset: "sort", options: {column: "area", direction: "desc"}},
+      filter: {attribute: "part", op: "==", value: "Downtown"},
+      width: "auto",
+    });
+  </script>
+  </figure>
+
+  <h3>3.6 The rest of the registry</h3>
+  <p>The remaining types follow the same pattern: pick the type, list the columns, and add the transform it reads. The cell below holds one working configuration for each of them; choose a type in the menu to draw it. <code>bubble</code> is a scatter plot with a third attribute for the size. <code>pareto</code> sorts bars from largest to smallest and adds the cumulative share. <code>radar</code> compares the average of several measures, each rescaled to 0 to 1, for each category. <code>sankey</code> and <code>chord</code> show how many features go from each category of one column to each category of the next. <code>calendar</code> is not in the menu because it needs dated events (the <code>binning-events</code> transform with a daily resolution).</p>
+  <figure class="example" data-title="3.6 · One configuration for each remaining type" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+
+    const byArea = {reducer: "sum", value: "area"};
+    const configs = {
+      bubble: {attributes: {axis: ["area", "perimeter", "compactness"]}},
+      violin: {attributes: {axis: ["part", "area", "@transform"]}, transform: {preset: "density"}},
+      density: {attributes: {axis: ["area", "@transform"]}, transform: {preset: "density"}},
+      pareto: {attributes: {axis: ["district", "@transform"]}, transform: {preset: "cumulative", options: byArea}},
+      pie: {attributes: {axis: ["part", "@transform"]}, transform: {preset: "binning-1d"}},
+      donut: {attributes: {axis: ["part", "@transform"]}, transform: {preset: "binning-1d", options: byArea}},
+      waffle: {attributes: {axis: ["part", "@transform"]}, transform: {preset: "binning-1d"}},
+      treemap: {attributes: {axis: ["part", "abbrev", "@transform"]}, transform: {preset: "hierarchy", options: byArea}},
+      sunburst: {attributes: {axis: ["part", "district", "@transform"]}, transform: {preset: "hierarchy", options: byArea}},
+      radar: {attributes: {axis: ["part", "area", "perimeter", "compactness", "@transform"]}, transform: {preset: "fold"}},
+      areachart: {attributes: {axis: ["calls", "@transform"]}, transform: {preset: "reduce-series", options: {reducer: "sum"}}},
+      sankey: {attributes: {axis: ["part", "kind", "@transform"]}, transform: {preset: "flows"}},
+      chord: {attributes: {axis: ["part", "kind", "@transform"]}, transform: {preset: "flows"}},
+    };
+
+    const menu = document.createElement("select");
+    for (const type of Object.keys(configs)) menu.append(new Option(type));
+    const host = document.createElement("div");
+    out.append(menu, host);
+
+    let plot;
+    const draw = () => {
+      plot?.destroy();
+      plot = new AutkPlot(host, {
+        type: menu.value,
+        collection: ctx.hoods,
+        labels: {title: menu.value},
+        width: "auto", height: 400,
+        margins: {left: 60, right: 50, top: 60, bottom: 60},
+        ...configs[menu.value],
+      });
+    };
+    menu.onchange = draw;
+    draw();
+  </script>
+  </figure>
+  <p><code>plot.destroy()</code> removes a chart from its container, which is how the cell replaces one chart with the next.</p>
+</section>
+
+<section id="series">
+  <h2><span class="num">4</span>Series</h2>
+  <p>A series splits the marks of one chart into named groups that share the same scales. Set <code>attributes.series</code> to a property that holds a nonempty text key for every feature. Each group gets a categorical color and an entry in a legend above the chart. Series are available on the scatter plot, the bubble chart, the bar chart and the line chart; other types refuse the option. A chart cannot have both <code>attributes.series</code> and <code>attributes.color</code>, and series cannot be combined with <code>topK</code>.</p>
+  <h3>4.1 Series in a scatter plot</h3>
+  <p>The scatter plot of area and perimeter, grouped by part of Manhattan. The points are still one per neighborhood; the series only assigns the colors and the legend.</p>
+  <figure class="example" data-title="4.1 · A scatter plot with series" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+
+    new AutkPlot(out.appendChild(document.createElement("div")), {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"], series: "part"},
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Area and perimeter by part of Manhattan"},
+      width: "auto", height: 400,
+      margins: {left: 55, right: 20, top: 60, bottom: 60},
+    });
+  </script>
+  </figure>
+
+  <h3>4.2 Grouped bars</h3>
+  <p>On a bar chart, series draw the bars of each category side by side. The chart does not aggregate in this mode (transforms are refused), so the collection must already hold exactly one feature for each pair of category and series, with a finite value that is not negative. A missing pair leaves an empty slot and a duplicate pair is an error. The cell first sums the area for each part and kind with <code>d3.rollups</code>, builds a small collection of features without geometry, and then plots it.</p>
+  <figure class="example" data-title="4.2 · Grouped bars" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+
+    // One feature for each (part, kind) pair: the summed area.
+    const sums = d3.rollups(
+      ctx.hoods.features,
+      group => d3.sum(group, f => f.properties.area),
+      f => f.properties.part,
+      f => f.properties.kind === "Residential" ? "Residential" : "Park or other",
+    );
+    ctx.areaByKind = {
+      type: "FeatureCollection",
+      features: sums.flatMap(([part, kinds]) => kinds.map(([kind, area]) => (
+        {type: "Feature", geometry: null, properties: {part, kind, area}}
+      ))),
+    };
+
+    new AutkPlot(out.appendChild(document.createElement("div")), {
+      type: "barchart",
+      collection: ctx.areaByKind,
+      attributes: {axis: ["part", "area"], series: "kind"},
+      labels: {axis: ["Part of Manhattan", "Area (km²)"], title: "Area by part and kind"},
+      width: "auto", height: 380,
+      margins: {left: 55, right: 20, top: 60, bottom: 90},
+    });
+    table(ctx.areaByKind.features.map(f => ({...f.properties, area: f.properties.area.toFixed(2)})));
+  </script>
+  </figure>
+
+  <h3>4.3 One line for each series</h3>
+  <p>A line chart always needs a transform. <code>reduce-series</code> reads a property that holds an array of <code>{timestamp, value}</code> points (the names of the two fields can be changed with <code>options.timestamp</code> and <code>options.value</code>) and reduces, for each timestamp, the values of all the features. Without series that gives a single line. With <code>attributes.series</code> the reduction runs separately in each group and the chart draws one line per group; this is the only transform a chart with series accepts. Here each line is the average of the made-up monthly <code>calls</code> over the neighborhoods of one part. An <code>areachart</code> takes the same configuration but does not support series (it is in the menu of cell 3.6).</p>
+  <figure class="example" data-title="4.3 · A line chart with series" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+
+    new AutkPlot(out.appendChild(document.createElement("div")), {
+      type: "linechart",
+      collection: ctx.hoods,
+      attributes: {axis: ["calls"], series: "part"},
+      transform: {preset: "reduce-series", options: {reducer: "avg"}},
+      labels: {axis: ["Month", "Average calls per neighborhood"], title: "Made-up monthly calls by part of Manhattan"},
+      width: "auto", height: 380,
+      margins: {left: 55, right: 20, top: 60, bottom: 70},
     });
   </script>
   </figure>
 </section>
 
-<section id="interaction">
-  <h2><span class="num">3</span>Interactions</h2>
-  <p><code>autk-plot</code> supports coordinated views through interaction events. A plot emits an event when the user selects marks, and other plots, maps or interface elements can react to that selection.</p>
-  <h3>3.1 Mouse events</h3>
-  <p>Enable the interactions a plot needs through its <code>events</code> option:</p>
+<section id="axes">
+  <h2><span class="num">5</span>Axes and scales</h2>
+  <p>Plots choose their domains, tick positions and tick labels from the data. Three options override them: <code>labels</code> names the axes, <code>ticks</code> controls how many ticks a numeric axis has and how they are written, and <code>scales</code> fixes the domain of an axis. The tick options of Autark 4 were removed; <code>ticks</code> replaces them.</p>
+  <h3>5.1 Numeric axes</h3>
+  <p><code>ticks.x</code> and <code>ticks.y</code> each take a <code>count</code> and a <code>format</code>. The count is approximate, because D3 keeps tick values round. The format is a <a href="https://d3js.org/d3-format#locale_format">D3 format string</a>: <code>".1f"</code> writes one decimal, <code>",d"</code> an integer with thousands separators, <code>".0%"</code> a percentage. <code>scales.x.domain</code> and <code>scales.y.domain</code> take two increasing numbers. A manual domain does not filter the data: marks outside it are clipped at the edge of the drawing area. The two charts below show the same data, first with the defaults and then with both axes starting at zero, fewer ticks and explicit formats.</p>
+  <figure class="example" data-title="5.1 · Ticks and domains on numeric axes" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    const base = {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"]},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+    };
+
+    new AutkPlot(host(), {
+      ...base,
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Automatic axes"},
+    });
+
+    new AutkPlot(host(), {
+      ...base,
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Manual domains, tick counts and formats"},
+      scales: {x: {domain: [0, 4]}, y: {domain: [0, 16]}},
+      ticks: {x: {count: 4, format: ".1f"}, y: {count: 4, format: ".0f"}},
+    });
+  </script>
+  </figure>
+
+  <h3>5.2 Category and bucket axes</h3>
+  <p>On a bar, line or area chart the x axis holds category or bucket keys. <code>scales.x.domain</code> is then an ordered list of keys: it sets the order of the bars, a key with no data gets an empty slot, and a key left out of the list is not drawn. <code>ticks.x.label</code> is a function that receives the raw key and returns the text of the tick; return an empty string to leave a tick without a label. Labels change only the text: domains, annotations and selections keep using the raw keys. A bar chart writes its category labels vertically, which suits long keys, unless <code>ticks.x.label</code> is set; a function that returns the key unchanged is enough to write them horizontally.</p>
+  <p>The first chart orders the parts from north to south and fixes the y axis. The second relabels the monthly buckets of the line chart: the keys are <code>2025-01</code> to <code>2025-12</code>, and the function shows the month name for every other one.</p>
+  <figure class="example" data-title="5.2 · Category order and tick labels" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    new AutkPlot(host(), {
+      type: "barchart",
+      collection: ctx.hoods,
+      attributes: {axis: ["part", "@transform"]},
+      transform: {preset: "binning-1d", options: {reducer: "avg", value: "area"}},
+      labels: {axis: ["Part of Manhattan", "Average area (km²)"], title: "Average neighborhood area, north to south"},
+      scales: {x: {domain: ["Uptown", "Midtown", "Downtown"]}, y: {domain: [0, 2]}},
+      ticks: {x: {label: key => key}, y: {count: 4, format: ".1f"}},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+    });
+
+    const month = d3.utcFormat("%B");
+    new AutkPlot(host(), {
+      type: "linechart",
+      collection: ctx.hoods,
+      attributes: {axis: ["calls", "@transform"]},
+      transform: {preset: "reduce-series", options: {reducer: "sum"}},
+      labels: {axis: ["Month of 2025", "Calls"], title: "Made-up monthly calls, all neighborhoods"},
+      ticks: {
+        x: {label: key => Number(key.slice(5)) % 2 === 1 ? month(new Date(key)) : ""},
+        y: {format: ",d"},
+      },
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 50, bottom: 70},
+    });
+  </script>
+  </figure>
+  <p>Parallel coordinates have one axis per attribute, so their settings are keyed by attribute name: <code>ticks.dimensions.area.format</code> and <code>scales.dimensions.area.domain</code>.</p>
+</section>
+
+<section id="color">
+  <h2><span class="num">6</span>Color and style</h2>
+  <p><code>attributes.color</code> names the property that colors the marks, and <code>style.colorMap</code> says how values become colors. The color map is the same object that <code>autk-map</code> takes in <code>map.updateColorMap(layerId, {colorMap})</code>, so a map layer and a chart can share one definition and show the same colors for the same values. It replaces the separate color options that plots had in Autark 4.</p>
+  <h3>6.1 A numeric attribute</h3>
+  <p>For a numeric property, <code>{interpolator}</code> picks a named scale from <code>ColorMapInterpolator</code> in <code>autk-core</code>, such as <code>SEQ_VIRIDIS</code> or <code>DIV_RED_BLUE</code>, and <code>{type, colors}</code> defines your own ramp from hex colors (<code>"sequential"</code>, or <code>"diverging"</code> with three colors). By default the color domain is the range of the data. <code>domainSpec</code> changes it: with the <code>USER</code> strategy, <code>params</code> gives the bounds. <code>style.radius</code> sets the point radius in pixels on scatter, line and area charts (5 by default).</p>
+  <p>Both charts color the neighborhoods by compactness. The second uses a custom two-color ramp with the domain fixed to 0 to 1, so the colors would stay comparable if the data changed.</p>
+  <figure class="example" data-title="6.1 · Color by a numeric attribute" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {AutkPlot} = autk.plot;
+    const {ColorMapInterpolator, ColorMapDomainStrategy} = autk.core;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    const base = {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"], color: "compactness"},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+    };
+
+    new AutkPlot(host(), {
+      ...base,
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Compactness, Viridis over the data range"},
+      style: {radius: 7, colorMap: {interpolator: ColorMapInterpolator.SEQ_VIRIDIS}},
+    });
+
+    // The same object could be passed to map.updateColorMap(layerId, {colorMap}).
+    const colorMap = {
+      type: "sequential",
+      colors: ["#deebf7", "#08306b"],
+      domainSpec: {type: ColorMapDomainStrategy.USER, params: [0, 1]},
+    };
+    new AutkPlot(host(), {
+      ...base,
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Compactness, custom ramp with the domain fixed to 0 to 1"},
+      style: {radius: 7, colorMap},
+    });
+  </script>
+  </figure>
+  <p>The dark, compact neighborhoods of the second chart sit along the lower edge of the cloud: for a given area they have the shortest perimeter. A chart does not draw a legend for a numeric color, so say what the color means in the title or next to the chart.</p>
+
+  <h3>6.2 Categorical colors</h3>
+  <p>For a text property use a categorical color map: a named scheme such as <code>ColorMapInterpolator.CAT_TABLEAU10</code>, or <code>{type: "categorical", colors}</code> with your own list. With the <code>USER</code> domain strategy, <code>params</code> lists the category keys in the order of the colors, so each key keeps its color regardless of the order of the data. Series (<a href="#series">section 4</a>) take the same option: the map must be categorical, and an explicit domain must list every series key.</p>
+  <p>The first chart colors the points through <code>attributes.color</code>. The second passes the same color map to grouped lines, where it also colors the legend. <code>style.barPadding</code> (0 to 1, 0.25 by default) sets the gap between bars and is the other setting in <code>style</code> you are likely to need.</p>
+  <figure class="example" data-title="6.2 · Fixed colors for categories" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const autk = await import("@urban-toolkit/autk");
+    const {AutkPlot} = autk.plot;
+    const {ColorMapDomainStrategy} = autk.core;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    ctx.partColors = {
+      type: "categorical",
+      colors: ["#087e78", "#875194", "#c9772b"],
+      domainSpec: {type: ColorMapDomainStrategy.USER, params: ["Downtown", "Midtown", "Uptown"]},
+    };
+
+    new AutkPlot(host(), {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "compactness"], color: "part"},
+      labels: {axis: ["Area (km²)", "Compactness"], title: "attributes.color with a categorical color map"},
+      style: {radius: 6, colorMap: ctx.partColors},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+    });
+
+    new AutkPlot(host(), {
+      type: "linechart",
+      collection: ctx.hoods,
+      attributes: {axis: ["calls"], series: "part"},
+      transform: {preset: "reduce-series", options: {reducer: "avg"}},
+      labels: {axis: ["Month", "Average calls"], title: "attributes.series with the same color map"},
+      style: {radius: 3, colorMap: ctx.partColors},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 60, bottom: 70},
+    });
+  </script>
+  </figure>
+</section>
+
+<section id="annotations">
+  <h2><span class="num">7</span>Reference annotations</h2>
+  <p>An annotation is a reference mark drawn over the data: a line, a point or a band. <code>plot.setAnnotations(list)</code> replaces the whole list, and <code>plot.setAnnotations([])</code> removes it. Annotations are not data: they do not change the axis domains, cannot be selected and do not appear in events. They are available on scatter, bubble, bar and line charts. Every annotation has a unique <code>id</code> and a <code>type</code>, and may have a <code>label</code> and a CSS <code>color</code>:</p>
   <ul>
-    <li><code>PlotEvent.CLICK</code>: emitted when the user clicks a mark.</li>
+    <li><code>type: "line"</code> takes one coordinate, <code>x</code> or <code>y</code>;</li>
+    <li><code>type: "point"</code> takes both;</li>
+    <li><code>type: "band"</code> takes a two-value interval on one axis, such as <code>y: [5, 10]</code>.</li>
+  </ul>
+  <p>Coordinates are numbers on a numeric axis and raw keys on a category or bucket axis. If one annotation in a list is invalid, <code>setAnnotations</code> throws and the previous list stays in place.</p>
+  <h3>7.1 Statistics of the plotted data</h3>
+  <p>On a numeric axis, a line or point coordinate can be <code>"min"</code>, <code>"max"</code> or <code>"mean"</code> instead of a number, and the plot computes it from the values it draws. Scatter and bubble charts accept statistics on both axes, and also <code>{type: "line", fit: "linear"}</code>, a least-squares line through the points. The cell marks the mean perimeter, the centroid of the cloud, the linear fit and a fixed band of areas.</p>
+  <figure class="example" data-title="7.1 · Mean, centroid, fit and a band" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+
+    const plot = new AutkPlot(out.appendChild(document.createElement("div")), {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"]},
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Area and perimeter with reference marks"},
+      width: "auto", height: 400,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+    });
+
+    plot.setAnnotations([
+      {id: "typical", type: "band", x: [1, 2], label: "1 to 2 km²"},
+      {id: "mean-perimeter", type: "line", y: "mean", label: "Mean perimeter"},
+      {id: "centroid", type: "point", x: "mean", y: "mean", label: "Centroid"},
+      {id: "trend", type: "line", fit: "linear", label: "Linear fit", color: "#b2182b"},
+    ]);
+  </script>
+  </figure>
+
+  <h3>7.2 Bars and lines</h3>
+  <p>Bar and line charts accept statistics on the y axis only, because their x axis holds keys. On that axis a line or a band uses the raw keys, not the tick labels. A line chart with series has one more form: a point with <code>series</code> and <code>x</code> but no <code>y</code> is attached to the plotted point of that series at that bucket, and takes the color of the series. On a line chart the y mean is the mean of the plotted bucket values.</p>
+  <figure class="example" data-title="7.2 · Annotations on grouped bars and lines" data-needs="4.2">
+  <script type="text/plain">
+    if (!ctx.areaByKind) throw new Error("Run cells 1.3, 1.4 and 4.2 first.");
+    const {AutkPlot} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    const bars = new AutkPlot(host(), {
+      type: "barchart",
+      collection: ctx.areaByKind,
+      attributes: {axis: ["part", "area"], series: "kind"},
+      labels: {axis: ["Part of Manhattan", "Area (km²)"], title: "Area by part and kind"},
+      width: "auto", height: 340,
+      margins: {left: 55, right: 20, top: 60, bottom: 90},
+    });
+    bars.setAnnotations([
+      {id: "range", type: "band", y: [10, 15], label: "10 to 15 km²"},
+      {id: "largest", type: "line", y: "max", label: "Largest group", color: "#b2182b"},
+    ]);
+
+    const lines = new AutkPlot(host(), {
+      type: "linechart",
+      collection: ctx.hoods,
+      attributes: {axis: ["calls"], series: "part"},
+      transform: {preset: "reduce-series", options: {reducer: "avg"}},
+      labels: {axis: ["Month", "Average calls"], title: "Made-up monthly calls by part"},
+      style: {radius: 3},
+      width: "auto", height: 320,
+      margins: {left: 55, right: 20, top: 60, bottom: 70},
+    });
+    lines.setAnnotations([
+      {id: "summer", type: "band", x: ["2025-06", "2025-08"], label: "Summer"},
+      {id: "uptown-peak", type: "point", series: "Uptown", x: "2025-08", label: "Uptown peak"},
+    ]);
+  </script>
+  </figure>
+</section>
+
+<section id="interaction">
+  <h2><span class="num">8</span>Interactions</h2>
+  <p><code>autk-plot</code> supports coordinated views through interaction events. A plot emits an event when the user selects or hovers marks, and other plots, maps or interface elements can react to it.</p>
+  <h3>8.1 Mouse events</h3>
+  <p>Enable the interactions a plot needs through its <code>events</code> option. A plot without <code>events</code> is static.</p>
+  <ul>
+    <li><code>PlotEvent.CLICK</code>: emitted when the user clicks a mark. A click toggles that mark, so several marks can be selected one after the other.</li>
     <li><code>PlotEvent.BRUSH</code>: emitted while drawing a rectangle selection.</li>
     <li><code>PlotEvent.BRUSH_X</code>: emitted when brushing horizontally.</li>
-    <li><code>PlotEvent.BRUSH_Y</code>: emitted when brushing vertically.</li>
+    <li><code>PlotEvent.BRUSH_Y</code>: emitted when brushing vertically (on parallel coordinates, along one of the axes).</li>
+    <li><code>PlotEvent.HOVER</code>: emitted when the pointer enters or leaves a mark. Hovering does not change the selection.</li>
   </ul>
-  <h3>3.2 Linked visualizations</h3>
-  <p>Register a callback with <code>plot.events.on(event, callback)</code>. The callback receives an object with <code>selection</code>, an array of indices of features in the original GeoJSON collection:</p>
-<pre><code>p01.events.on(PlotEvent.BRUSH, ({selection}) => {
-  console.log(selection);
+  <p>Register a callback with <code>plot.events.on(event, callback)</code>. Click and brush callbacks receive an object with these fields:</p>
+  <ul>
+    <li><code>selection</code>: the ids of the selected features, each once. An id is the index of the feature in the plot's collection. An empty array means the selection was cleared.</li>
+    <li><code>shares</code>: optional detail for each selected feature, keyed by feature id (<a href="#shares">section 8.4</a>).</li>
+    <li><code>extent</code>: on brush events only, the bounds of the brush in pixels and, where the axes allow it, in data values (<code>extent.data.x.range</code> for a numeric axis, <code>extent.data.x.keys</code> for a category axis). It is <code>null</code> when the brush was cleared.</li>
+  </ul>
+<pre><code>p01.events.on(PlotEvent.BRUSH, ({selection, extent}) => {
+  console.log(selection, extent?.data?.x);
 });</code></pre>
-  <p>Because both plots below use the same neighborhood collection, a selection generated by one plot can be applied directly to the other with <code>setSelection()</code>. Brush the scatter plot to select neighborhoods, or click a bar, and the other view highlights the same features.</p>
-  <figure class="example" data-title="3.2 · Two linked plots" data-needs="1.3">
+  <p>In the other direction, <code>plot.setSelection(ids)</code> highlights features chosen elsewhere and <code>plot.selection</code> reads the current ids.</p>
+
+  <h3>8.2 Linked visualizations</h3>
+  <p>Because both plots below use the same neighborhood collection, a selection generated by one plot can be applied directly to the other with <code>setSelection()</code>. Brush the scatter plot to select neighborhoods: the histogram fills the part of each bar that the selected neighborhoods account for. Click a bar, and the scatter plot highlights the neighborhoods counted in it; click it again to clear. A click on the empty area of a brush plot removes the brush.</p>
+  <figure class="example" data-title="8.2 · Two linked plots" data-needs="1.3">
   <script type="text/plain">
     if (!ctx.neighs) throw new Error("Run cell 1.3 first.");
     const {AutkPlot, PlotEvent} = (await import("@urban-toolkit/autk")).plot;
@@ -174,12 +756,12 @@
       collection: ctx.neighs,
       attributes: {axis: ["shape_leng", "shape_area"]},
       labels: {
-        axis: ["Perimeter", "Area"],
+        axis: ["Perimeter (ft)", "Area (sq ft)"],
         title: "Brush points to select neighborhoods",
       },
-      width: 640,
+      width: "auto",
       height: 360,
-      margins: {left: 25, right: 10, top: 50, bottom: 70},
+      margins: {left: 60, right: 10, top: 50, bottom: 70},
       events: [PlotEvent.BRUSH],
     });
 
@@ -188,16 +770,16 @@
       collection: ctx.neighs,
       attributes: {axis: ["shape_area", "@transform"]},
       labels: {
-        axis: ["Area range", "Neighborhood count"],
+        axis: ["Area range (sq ft)", "Neighborhood count"],
         title: "Click bars to select neighborhoods",
       },
       transform: {
         preset: "binning-1d",
         options: {bins: 12, reducer: "count"},
       },
-      width: 640,
+      width: "auto",
       height: 360,
-      margins: {left: 25, right: 10, top: 50, bottom: 70},
+      margins: {left: 50, right: 10, top: 50, bottom: 80},
       events: [PlotEvent.CLICK],
     });
 
@@ -210,6 +792,211 @@
     });
   </script>
   </figure>
+  <p>A map links the same way, because <code>autk-map</code> selections are also feature indices of the layer's collection: forward the plot's <code>selection</code> with <code>map.setSelection(layerId, selection)</code>, and in a <code>MapEvent.CLICK</code> callback call <code>plot.setSelection(selection)</code>. Named selections and drawing regions on the map are the subject of the <a href="selections.html">selections chapter</a>.</p>
+
+  <h3>8.3 Linked hover</h3>
+  <p>Autark 5 adds hover as a second, lighter channel. With <code>PlotEvent.HOVER</code> in <code>events</code>, the mark under the pointer takes the hover color (orange) and the plot emits <code>{selection, datum}</code>: the ids of the features behind the mark, and the row the mark draws. When the pointer leaves, the event carries an empty <code>selection</code> and <code>datum: null</code>. <code>plot.setHover(ids)</code> shows a hover that comes from another view, and <code>plot.setHover([])</code> clears it.</p>
+  <p>Move the pointer over a point: its line in the parallel coordinates turns orange and thicker, and the status line names the neighborhood. Hovering a line marks the point. Nothing is selected in either plot.</p>
+  <figure class="example" data-title="8.3 · Hover in one plot, highlight in the other" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot, PlotEvent} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    const status = out.appendChild(document.createElement("p"));
+    status.className = "status";
+    const idle = "Hover a point or a line.";
+    status.textContent = idle;
+
+    const scatter = new AutkPlot(host(), {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"]},
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Area and perimeter"},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+      events: [PlotEvent.HOVER],
+    });
+    const parallel = new AutkPlot(host(), {
+      type: "parallel-coordinates",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter", "compactness", "part"]},
+      labels: {title: "The same neighborhoods"},
+      width: "auto", height: 300,
+      events: [PlotEvent.HOVER],
+    });
+
+    const describe = selection => {
+      const p = ctx.hoods.features[selection[0]]?.properties;
+      status.textContent = p ? `${p.name} (${p.part}): ${p.area.toFixed(2)} km², ${p.perimeter.toFixed(1)} km` : idle;
+    };
+    scatter.events.on(PlotEvent.HOVER, ({selection}) => {
+      parallel.setHover(selection);
+      describe(selection);
+    });
+    parallel.events.on(PlotEvent.HOVER, ({selection}) => {
+      scatter.setHover(selection);
+      describe(selection);
+    });
+  </script>
+  </figure>
+  <p>A map takes part in the same exchange: enable hover on a layer with <code>map.updateRenderInfo(layerId, {isHover: true})</code>, send map hovers to the plot from a <code>MapEvent.HOVER</code> callback, and call <code>map.setHover(layerId, selection)</code> from the plot's callback.</p>
+
+  <h3 id="shares">8.4 Shares and series-aware selection</h3>
+  <p>A mark of an aggregated chart stands for several features, and a feature can contribute to several marks. <code>selection</code> alone cannot say how much of a feature was selected or in which series, so click and brush events also carry <code>shares</code>. In Autark 5 it is an object keyed by feature id (in Autark 4 it was an array, so code that searched it with <code>shares.find(...)</code> must now read <code>shares[id]</code>):</p>
+<pre><code>shares[id].feature   // {selectedUnits, totalUnits}: how much of the feature the selected marks cover
+shares[id].series    // [{id: "Uptown", ...}]: the series the selection belongs to, on a chart with series</code></pre>
+  <p><code>setSelection(selection, shares)</code> takes the same object as an optional second argument. A receiving chart with series then highlights only the named series, and a receiving chart that aggregates draws, inside each mark, the value of the selected features alone.</p>
+  <p>Click a point of the line chart. Each point averages one month over the neighborhoods of one part, so the event selects those neighborhoods, and the scatter plot outlines them. The output shows the first entry of <code>shares</code>, which names the series and says that one of the twelve monthly values of that neighborhood was selected. Click the point again to clear. Then brush the scatter plot: for each part that has points inside the brush, the line chart draws a second, thicker line, the average of the brushed neighborhoods only. The scatter plot has one mark per feature, so its <code>shares</code> entries carry only the series key.</p>
+  <figure class="example" data-title="8.4 · Selection with series" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot, PlotEvent} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    const lines = new AutkPlot(host(), {
+      type: "linechart",
+      collection: ctx.hoods,
+      attributes: {axis: ["calls"], series: "part"},
+      transform: {preset: "reduce-series", options: {reducer: "avg"}},
+      labels: {axis: ["Month", "Average calls"], title: "Click a point"},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 60, bottom: 70},
+      events: [PlotEvent.CLICK],
+    });
+    const scatter = new AutkPlot(host(), {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"], series: "part"},
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Brush the points"},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 60, bottom: 60},
+      events: [PlotEvent.BRUSH],
+    });
+    const report = out.appendChild(document.createElement("pre"));
+    report.className = "val";
+    report.style.whiteSpace = "pre-wrap";
+    report.textContent = "Click a point of the line chart or brush the scatter plot.";
+
+    const describe = (event, {selection, shares}) => {
+      const id = selection[0];
+      report.textContent = `${event}: ${selection.length} neighborhoods selected`
+        + (selection.length ? `\nshares[${id}] = ${JSON.stringify(shares?.[id])}` : "");
+    };
+    lines.events.on(PlotEvent.CLICK, event => {
+      scatter.setSelection(event.selection);
+      describe("click", event);
+    });
+    scatter.events.on(PlotEvent.BRUSH, event => {
+      lines.setSelection(event.selection, event.shares);
+      describe("brush", event);
+    });
+  </script>
+  </figure>
+  <p>Series keys are the values of the grouping property, so forwarding <code>shares</code> makes sense only between charts that group the same features by the same keys, as these two do. Otherwise forward <code>selection</code> alone.</p>
+
+  <h3>8.5 Replacing the data</h3>
+  <p><code>setSelection()</code> highlights a subset and keeps everything visible. To show <em>only</em> a subset, or new data altogether, call <code>plot.updateCollection(collection)</code>: the plot keeps its configuration, recomputes its transform and domains, redraws in place and clears its selection and hover. The update is atomic. If the new collection cannot be drawn with the plot's configuration, the call throws and the plot goes back to the previous collection and selection.</p>
+  <p>Brush the scatter plot. The bar chart is rebuilt from the brushed neighborhoods only, and returns to all of them when the brush is cleared. Its y domain is fixed with <code>scales</code> so that the bars stay comparable between updates. Feature ids always refer to the collection a plot currently holds, so after an update the ids of the bar chart count positions in the subset, not in <code>ctx.hoods</code>.</p>
+  <figure class="example" data-title="8.5 · updateCollection" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot, PlotEvent} = (await import("@urban-toolkit/autk")).plot;
+    const host = () => out.appendChild(document.createElement("div"));
+
+    const scatter = new AutkPlot(host(), {
+      type: "scatterplot",
+      collection: ctx.hoods,
+      attributes: {axis: ["area", "perimeter"]},
+      labels: {axis: ["Area (km²)", "Perimeter (km)"], title: "Brush to choose neighborhoods"},
+      width: "auto", height: 300,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+      events: [PlotEvent.BRUSH],
+    });
+    const bars = new AutkPlot(host(), {
+      type: "barchart",
+      collection: ctx.hoods,
+      attributes: {axis: ["part", "@transform"]},
+      transform: {preset: "binning-1d", options: {reducer: "sum", value: "area"}},
+      labels: {axis: ["Part of Manhattan", "Area (km²)"], title: "Total area of the chosen neighborhoods"},
+      scales: {x: {domain: ["Downtown", "Midtown", "Uptown"]}, y: {domain: [0, 36]}},
+      ticks: {x: {label: key => key}},
+      width: "auto", height: 280,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+    });
+
+    scatter.events.on(PlotEvent.BRUSH, ({selection}) => {
+      const features = selection.length
+        ? selection.map(id => ctx.hoods.features[id])
+        : ctx.hoods.features;
+      bars.updateCollection({type: "FeatureCollection", features});
+    });
+  </script>
+  </figure>
+</section>
+
+<section id="custom">
+  <h2><span class="num">9</span>Custom plots</h2>
+  <p>When no built-in type fits, <code>registerPlot(definition)</code> adds your own to the registry. A definition needs only a <code>name</code> and a <code>draw</code> function written in plain D3. <code>draw</code> receives a context with, among other things:</p>
+  <ul>
+    <li><code>rows</code>: the rows to draw, one per feature, or the output of the transform if the configuration has one;</li>
+    <li><code>value(row, i)</code>: the value of a row for the <code>i</code>-th entry of <code>attributes.axis</code>;</li>
+    <li><code>group</code>: an SVG group, already moved inside the margins, and the <code>width</code> and <code>height</code> of the drawing area;</li>
+    <li><code>axisX(axis)</code> and <code>axisY(axis)</code>: draw a D3 axis with the label from <code>labels.axis</code>.</li>
+  </ul>
+  <p>The contract is short: bind the rows themselves (not copies) to the selectable marks and give those marks the class <code>autkMark</code>. Autark then colors the marks, handles click, brush and hover, and shows selections from other views. Elements without the class, such as the stems below, are decoration.</p>
+  <p>The cell registers a lollipop chart and uses it as <code>{type: "registered", plot: "lollipop"}</code>. A name can be registered only once and built-in names are reserved, so the cell first calls <code>unregisterPlot</code>, which lets you edit the drawing code and run the cell again. Click a few dots to select them.</p>
+  <figure class="example" data-title="9.1 · Register a lollipop chart" data-needs="1.4">
+  <script type="text/plain">
+    if (!ctx.hoods) throw new Error("Run cells 1.3 and 1.4 first.");
+    const {AutkPlot, PlotEvent, registerPlot, unregisterPlot} = (await import("@urban-toolkit/autk")).plot;
+
+    unregisterPlot("lollipop");
+    registerPlot({
+      name: "lollipop",
+      highlight: "boolean",   // a selection from another view highlights whole marks
+      draw({group, rows, value, width, height, axisX, axisY}) {
+        const label = row => String(value(row, 0));
+        const amount = row => Number(value(row, 1));
+        const x = d3.scalePoint(rows.map(label), [0, width]).padding(0.5);
+        const y = d3.scaleLinear([0, d3.max(rows, amount)], [height, 0]).nice();
+        axisX(d3.axisBottom(x));
+        axisY(d3.axisLeft(y).ticks(5));
+
+        group.selectAll("line.stem").data(rows).join("line")
+          .attr("class", "stem")
+          .attr("x1", row => x(label(row))).attr("x2", row => x(label(row)))
+          .attr("y1", y(0)).attr("y2", row => y(amount(row)))
+          .attr("stroke", "#999");
+        group.selectAll("circle").data(rows).join("circle")
+          .attr("class", "autkMark")           // selectable marks, bound to their rows
+          .attr("cx", row => x(label(row)))
+          .attr("cy", row => y(amount(row)))
+          .attr("r", 7);
+      },
+    });
+
+    const plot = new AutkPlot(out.appendChild(document.createElement("div")), {
+      type: "registered",
+      plot: "lollipop",
+      collection: ctx.hoods,
+      attributes: {axis: ["abbrev", "compactness"]},
+      filter: {attribute: "part", op: "==", value: "Midtown"},
+      labels: {axis: ["Neighborhood", "Compactness"], title: "Compactness of the Midtown neighborhoods"},
+      width: "auto", height: 340,
+      margins: {left: 60, right: 20, top: 50, bottom: 60},
+      events: [PlotEvent.CLICK],
+    });
+
+    const status = out.appendChild(document.createElement("p"));
+    status.className = "status";
+    status.textContent = "Click a dot.";
+    plot.events.on(PlotEvent.CLICK, ({selection}) => {
+      status.textContent = "Selected: " + (selection.map(id => ctx.hoods.features[id].properties.name).join(", ") || "none");
+    });
+  </script>
+  </figure>
+  <p>A definition can declare more: the transforms it reads (<code>transforms</code>, <code>requiresTransform</code>), support for series and annotations (<code>series: true</code>, <code>annotations: "reference"</code>), how a mark shows a partial selection (<code>highlight</code>), and defaults and checks for the configuration (<code>defaults</code>, <code>validate</code>). <code>registerTransform</code> does the same for transforms. The built-in charts are written with this API and are the best reference: <code>registeredPlot("barchart")</code> returns the definition used in this page, and its source is in <code>autk-plot/src/plots</code> of the <a href="https://github.com/urban-toolkit/autark">Autark repository</a>.</p>
   <div class="next-page">Next: <a href="compute.html">06 · GPU computing with Autark Compute →</a></div>
 </section>
 
