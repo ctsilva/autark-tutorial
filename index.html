@@ -61,7 +61,7 @@
   <h2>Running it</h2>
   <p>The pages load ES modules and WebAssembly, which browsers refuse to load from a <code>file://</code> URL, so serve the folder over http:</p>
 <pre><code>npm start        # python3 -m http.server 8000</code></pre>
-  <p>and open <a href="http://localhost:8000">http://localhost:8000</a>. Everything the examples need is in the repository: Autark 5.0.0-rc.1, DuckDB and D3 are vendored in <code>vendor/</code> and the sample data is in <code>data/</code>. The cells that load OpenStreetMap data ask the public Overpass server first; if it is busy or unreachable they use answers recorded in <code>data/osm/</code>, so nothing here needs a network (add <code>?overpass=offline</code> to a page URL to skip the live server).</p>
+  <p>and open <a href="http://localhost:8000">http://localhost:8000</a>. Everything the examples need is in the repository: Autark 5.0.0-rc.3, DuckDB and D3 are vendored in <code>vendor/</code> and the sample data is in <code>data/</code>. The cells that load OpenStreetMap data ask the public Overpass server first; if it is busy or unreachable they use answers recorded in <code>data/osm/</code>, so nothing here needs a network (add <code>?overpass=offline</code> to a page URL to skip the live server).</p>
   <aside class="note">Autark Compute (and Autark Map) need <strong>WebGPU</strong>: Chrome or Edge 113 or later work out of the box; Firefox needs Nightly with WebGPU enabled.</aside>
 </section>
 
