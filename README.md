@@ -33,6 +33,12 @@ then open http://localhost:8000. No `npm install` is needed to run the tutorial.
 
 Autark Map and Autark Compute (so `map.html`, `compute.html`, the map cells of `selections.html`, and `urbane.html`) need WebGPU (Chrome or Edge 113+; Firefox Nightly with WebGPU enabled).
 
+The camera flight, COG, vector tile, and GeoParquet lessons document APIs added after
+the vendored 5.0.0-rc.3 SDK. Each cell reports the missing capability on that SDK.
+To run the new examples now, open the workspace tutorial with `make tutorial`
+from an Autark checkout on the `jupytergis` branch. After updating the vendored
+SDK, serve the COG from an HTTP server with byte-range support.
+
 ## Layout
 
 | Path | Purpose |

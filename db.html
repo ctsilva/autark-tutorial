@@ -50,7 +50,7 @@
   <img class="fig" src="data/db/autk-db.png" width="400" alt="Autark DB overview diagram">
 
   <h3>1.1 Initializing a database</h3>
-  <p>Import the Autark package, take the <code>AutkDb</code> class, create an instance and call <code>await db.init()</code>, which prepares DuckDB and loads the spatial extension. In this repo <code>@urban-toolkit/autk</code> is version 4.1.1, vendored in <code>vendor/</code> and resolved by the import map in the page head. (The original notebook used <code>https://esm.sh/@urban-toolkit/autk</code>.) The database is kept in <code>ctx.db</code> so later cells can reuse it.</p>
+  <p>Import the Autark package, take the <code>AutkDb</code> class, create an instance and call <code>await db.init()</code>, which prepares DuckDB and loads the spatial extension. In this repo <code>@urban-toolkit/autk</code> is version 5.0.0-rc.3, vendored in <code>vendor/</code> and resolved by the import map in the page head. (The original notebook used <code>https://esm.sh/@urban-toolkit/autk</code>.) The database is kept in <code>ctx.db</code> so later cells can reuse it.</p>
   <figure class="example" data-title="1.1 · Create the database">
   <script type="text/plain">
     const autk = await import("@urban-toolkit/autk");
@@ -187,6 +187,19 @@
     if (!ctx.rasterTable) throw new Error("Run cell 2.4 first.");
     await db.setWorkspace("nyc");
     return await db.getRaster("terrain");
+  </script>
+  </figure>
+  <h3 id="geoparquet">2.5 GeoParquet</h3>
+  <p><code>loadParquet()</code> imports ordinary Parquet as a table. When the file has GeoParquet metadata, Autark reads its primary geometry column and converts it to the workspace CRS. The sample uses its own workspace because its coordinates fall outside the New York workspace extent. <code>getLayer()</code> returns a GeoJSON collection you can draw with <code>loadCollection()</code> in a map with the same workspace CRS.</p>
+  <figure class="example" data-title="2.5 · Import a GeoParquet layer" data-needs="1.1">
+  <script type="text/plain">
+    const {db} = ctx;
+    if (!db) throw new Error("Run cell 1.1 first.");
+    if (typeof db.loadParquet !== "function") return "This example requires an Autark build with loadParquet().";
+    await db.setWorkspace("parquet_example");
+    const data = await d3.buffer("data/db/regions-3857.parquet");
+    await db.loadParquet({outputTableName: "sample_regions", parquetBuffer: data});
+    return await db.getLayer("sample_regions");
   </script>
   </figure>
 </section>
